@@ -1,6 +1,12 @@
 /** @file
   QHYP port of core/peripherals/src/video/video.c (SC8180X hyp.elf, TZ.XF.5.7).
 
+  Video (Venus) subsystem PIL support: firmware memory assignment and
+  scanning, clock enable, the firmware and virtual address range programming,
+  and bring up / tear down.
+
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -59,6 +65,7 @@ elf_to_ac_permissions (
   unsigned int  permissions;
 
   permissions = flags & 7;
+
   return permissions;
 }
 
@@ -102,7 +109,7 @@ pil_video_prng_fill (
     mem_attr.uCtxSize       = 0;
 
     if (ACMapMemoryRangeExt (&mem_attr, 1u, &intermediate_VM, 1u, &mapping, 1u)) {
-      hyp_log (3u, "%s Map to Hyp failed", __func__);
+      HYP_LOGN (HYP_LOG_ERROR, "%s Map to Hyp failed", __func__);
       return 1;
     }
 
@@ -110,14 +117,14 @@ pil_video_prng_fill (
     // TZ PRNG fill (SIP service 0x0A, function 0x02).
     //
     if (hyp_make_smc (0x2000A02u, 0x22u, 0x7FFFFFFFu, 1u, 0, addr, sz)) {
-      hyp_log (3u, "%s PRNG generation failed", __func__);
+      HYP_LOGN (HYP_LOG_ERROR, "%s PRNG generation failed", __func__);
       return 1;
     }
 
     mem_attr.eDestinationVm = intermediate_VM;
     mem_attr.uPermissions   = 7;
     if (ACMapMemoryRangeExt (&mem_attr, 1u, &hyp_VM, 1u, &mapping, 1u)) {
-      hyp_log (3u, "%s Unmap from Hyp failed", __func__);
+      HYP_LOGN (HYP_LOG_ERROR, "%s Unmap from Hyp failed", __func__);
       return 1;
     }
   }
@@ -139,6 +146,8 @@ video_enable_clks (
   pil_video_enable_clocks ();
   busywait (1u);
 }
+
+#if !QHYP_SDM855
 
 /**
   Read the ELF segments into vidseginfo and decide which ones need their own
@@ -170,7 +179,7 @@ video_prescan_seg_info (
   prev_seg_index   = 0;
 
   if (pEf == NULL) {
-    hyp_log (3u, "%s ElfFile pointer is NULL", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s ElfFile pointer is NULL", __func__);
     return 1;
   }
 
@@ -180,7 +189,7 @@ video_prescan_seg_info (
     for (i = 0; i < segCount; i++) {
       ret = ElfFile_getSegmentInfo (pEf, i, &seg);
       if (ret) {
-        hyp_log (3u, "%s ElfFile_getSegmentInfo failed", __func__);
+        hyp_log (HYP_LOG_ERROR, "%s ElfFile_getSegmentInfo failed", __func__);
         return 1;
       }
 
@@ -200,7 +209,7 @@ video_prescan_seg_info (
 
       if (mapped_seg_index == -1) {
         if (pCurSeg->seg.paddr & 0xFFF) {
-          hyp_log (3u, "%s first segment is not 4K aligned", __func__);
+          hyp_log (HYP_LOG_ERROR, "%s first segment is not 4K aligned", __func__);
           return 1;
         }
       } else {
@@ -216,17 +225,17 @@ video_prescan_seg_info (
           mappable_seg_range = ((int)pMapSeg->seg.paddr + (int)pMapSeg->seg.memsz + (int)pCurSeg->seg.memsz + 0xFFF) & 0xFFFFF000;
           cur_seg_range      = (int)pCurSeg->seg.paddr + (int)pCurSeg->seg.memsz;
           if (mappable_seg_range >= cur_seg_range) {
-            pMapSeg->seg.memsz    += pCurSeg->seg.memsz;
-            pCurSeg->needsMapping  = 0;
+            pMapSeg->seg.memsz   += pCurSeg->seg.memsz;
+            pCurSeg->needsMapping = 0;
             continue;
           }
 
           if (pCurSeg->seg.paddr & 0xFFF) {
-            hyp_log (3u, "%s Invalid segment", __func__);
+            hyp_log (HYP_LOG_ERROR, "%s Invalid segment", __func__);
             return 1;
           }
         } else if (pCurSeg->seg.paddr & 0xFFF) {
-          hyp_log (3u, "%s Segment is not 4K aligned, returning failure", __func__);
+          hyp_log (HYP_LOG_ERROR, "%s Segment is not 4K aligned, returning failure", __func__);
           return 1;
         }
       }
@@ -238,6 +247,8 @@ video_prescan_seg_info (
 
   return 0;
 }
+
+#endif
 
 /**
   Move the video firmware region between its owners.
@@ -256,6 +267,118 @@ pil_video_mem_assign (
   pil_mem_owner_t  to
   )
 {
+ #if QHYP_SDM855
+  ACVirtualMachineId  vmids[1];
+  pil_mem_owner_t     from;
+  ACVirtualMachineId  hlos_vm;
+  ACVirtualMachineId  img_vm;
+  ACVirtualMachineId  intermediateVM;
+  const ElfFile       *ef;
+  size_t              phNum;
+  uintptr_t           start;
+  uintptr_t           end;
+  ptrdiff_t           diff;
+  ACVirtualMachineId  *fromVM;
+  ACVirtualMachineId  *toVM;
+  unsigned int        permissions;
+  size_t              i;
+  ElfSegment          seg;
+
+  from           = PILSubsys_getMemOwner (me);
+  img_vm         = AC_VM_VIDEO_FW;
+  vmids[0]       = AC_VM_HYP;
+  hlos_vm        = AC_VM_HLOS;
+  intermediateVM = AC_VM_HLOS_UNMAPPED;
+
+  ef    = PILSubsys_getELF (me);
+  phNum = ElfFile_getSegmentCount (ef);
+  start = PILSubsys_getMemStart (me);
+  end   = PILSubsys_getMemEnd (me);
+  diff  = PILSubsys_getMemOffset (me);
+
+  if (to == PIL_SUBSYS) {
+    if (from == PIL_HLOS) {
+      fromVM = &hlos_vm;
+    } else if (from == PIL_IMAGE) {
+      fromVM = vmids;
+    } else {
+      fromVM = NULL;
+    }
+
+    if (pil_map_memory (fromVM, 1, &intermediateVM, 1, start, start, end - start, 7)) {
+      HYP_LOGN (HYP_LOG_ERROR, "%s Map to intermediate VM failed", __func__);
+      return 1;
+    }
+
+    for (i = 0; i < phNum; i++) {
+      if (ElfFile_getSegmentInfo (ef, i, &seg)) {
+        HYP_LOGN (HYP_LOG_ERROR, "%s Segment info failed", __func__);
+        return 1;
+      }
+
+      if (!pil_is_valid_segment (&seg) || !seg.memsz) {
+        continue;
+      }
+
+      //
+      // The last segment is filled with random data before the firmware
+      // VM gets it.
+      //
+      if (i == phNum - 1) {
+        if (pil_video_prng_fill (seg.paddr + diff, seg.memsz)) {
+          HYP_LOGN (HYP_LOG_ERROR, "%s PRNG fill failed", __func__);
+          return 1;
+        }
+      }
+
+      if (pil_map_memory (&intermediateVM, 1, &img_vm, 1, seg.vaddr, seg.paddr + diff, seg.memsz, elf_to_ac_permissions ((uint32_t)seg.flags))) {
+        HYP_LOGN (HYP_LOG_ERROR, "%s Map to subsys VM failed", __func__);
+        return 1;
+      }
+    }
+
+    return 0;
+  }
+
+  if (from != PIL_SUBSYS) {
+    return 0;
+  }
+
+  if (to == PIL_HLOS) {
+    permissions = 7;
+    toVM        = &hlos_vm;
+  } else if (to == PIL_IMAGE) {
+    permissions = 6;
+    toVM        = vmids;
+  } else {
+    //
+    // As in stock, any other owner passes its own value as the permissions.
+    //
+    permissions = (unsigned int)to;
+    toVM        = NULL;
+  }
+
+  for (i = 0; i < phNum; i++) {
+    if (ElfFile_getSegmentInfo (ef, i, &seg)) {
+      HYP_LOGN (HYP_LOG_ERROR, "%s Segment info failed", __func__);
+      return 1;
+    }
+
+    if (pil_is_valid_segment (&seg) && seg.memsz) {
+      if (pil_map_memory (&img_vm, 1, &intermediateVM, 1, seg.vaddr, seg.paddr + diff, seg.memsz, 7)) {
+        HYP_LOGN (HYP_LOG_ERROR, "%s Map to intermediate VM failed", __func__);
+        return 1;
+      }
+    }
+  }
+
+  if (pil_map_memory (&intermediateVM, 1, toVM, 1, start, start, end - start, permissions)) {
+    HYP_LOGN (HYP_LOG_ERROR, "%s Map to HLOS failed", __func__);
+    return 1;
+  }
+
+  return 0;
+ #else
   video_seg_info_t    vidseginfo[SEG_LIST_SIZE];
   ACVirtualMachineId  vmids[1];
   int                 ret;
@@ -293,7 +416,7 @@ pil_video_mem_assign (
   diff  = PILSubsys_getMemOffset (me);
 
   if (phNum > SEG_LIST_SIZE) {
-    hyp_log (3u, "%s Segment list count (0x%0x) is greater than SEG_LIST_SIZE (0x%0x)", __func__, phNum, SEG_LIST_SIZE);
+    hyp_log (HYP_LOG_ERROR, "%s Segment list count (0x%0x) is greater than SEG_LIST_SIZE (0x%0x)", __func__, phNum, SEG_LIST_SIZE);
     return 1;
   }
 
@@ -306,13 +429,13 @@ pil_video_mem_assign (
       fromVM = NULL;
     }
 
-    if (pil_map_memory (fromVM, num_from_VM, &intermediateVM, num_vmids, start, start, end - start, all_permissions, 0)) {
-      hyp_log (3u, "%s Map to intermediate VM failed", __func__);
+    if (pil_map_memory (fromVM, num_from_VM, &intermediateVM, num_vmids, start, start, end - start, all_permissions PIL_MAP_NO_VADDR)) {
+      hyp_log (HYP_LOG_ERROR, "%s Map to intermediate VM failed", __func__);
       return 1;
     }
 
     if (video_prescan_seg_info (ef, vidseginfo, phNum)) {
-      hyp_log (3u, "%s video_prescan_seg_info failed", __func__);
+      hyp_log (HYP_LOG_ERROR, "%s video_prescan_seg_info failed", __func__);
       return 1;
     }
 
@@ -324,6 +447,7 @@ pil_video_mem_assign (
         ElfSegment  seg;
 
         memcpy (&seg, &vidseginfo[i].seg, sizeof (seg));
+
         if (!pil_is_valid_segment (&seg) || !seg.memsz) {
           continue;
         }
@@ -334,14 +458,14 @@ pil_video_mem_assign (
         //
         if (i == phNum - 1) {
           if (pil_video_prng_fill (seg.paddr + diff, seg.memsz)) {
-            hyp_log (3u, "%s PRNG fill failed", __func__);
+            hyp_log (HYP_LOG_ERROR, "%s PRNG fill failed", __func__);
             return 1;
           }
         }
 
         if (vidseginfo[i].needsMapping == 1) {
-          if (pil_map_memory (&intermediateVM, num_vmids, &img_vm, num_to_VM, seg.vaddr, seg.paddr + diff, seg.memsz, elf_to_ac_permissions ((uint32_t)seg.flags), 0)) {
-            hyp_log (3u, "%s Map to subsys VM failed", __func__);
+          if (pil_map_memory (&intermediateVM, num_vmids, &img_vm, num_to_VM, seg.vaddr, seg.paddr + diff, seg.memsz, elf_to_ac_permissions ((uint32_t)seg.flags) PIL_MAP_NO_VADDR)) {
+            hyp_log (HYP_LOG_ERROR, "%s Map to subsys VM failed", __func__);
             return 1;
           }
         }
@@ -370,7 +494,7 @@ pil_video_mem_assign (
     }
 
     if (video_prescan_seg_info (ef, vidseginfo, phNum)) {
-      hyp_log (3u, "%s video_prescan_seg_info failed", __func__);
+      hyp_log (HYP_LOG_ERROR, "%s video_prescan_seg_info failed", __func__);
       return 1;
     }
 
@@ -381,23 +505,25 @@ pil_video_mem_assign (
         ElfSegment  seg;
 
         memcpy (&seg, &vidseginfo[i].seg, sizeof (seg));
+
         if ((vidseginfo[i].needsMapping == 1) && seg.memsz && pil_is_valid_segment (&seg)) {
-          if (pil_map_memory (&img_vm, num_to_VM, &intermediateVM, num_vmids, seg.vaddr, seg.paddr + diff, seg.memsz, all_permissions, 0)) {
-            hyp_log (3u, "%s Map to intermediate VM failed", __func__);
+          if (pil_map_memory (&img_vm, num_to_VM, &intermediateVM, num_vmids, seg.vaddr, seg.paddr + diff, seg.memsz, all_permissions PIL_MAP_NO_VADDR)) {
+            hyp_log (HYP_LOG_ERROR, "%s Map to intermediate VM failed", __func__);
             return 1;
           }
         }
       }
     }
 
-    ret = pil_map_memory (&intermediateVM, num_vmids, toVM, num_from_VM, start, start, end - start, permissions, 0);
+    ret = pil_map_memory (&intermediateVM, num_vmids, toVM, num_from_VM, start, start, end - start, permissions PIL_MAP_NO_VADDR);
     if (ret) {
-      hyp_log (3u, "%s Map to HLOS failed", __func__);
+      hyp_log (HYP_LOG_ERROR, "%s Map to HLOS failed", __func__);
       return 1;
     }
   }
 
   return ret;
+ #endif
 }
 
 /**
@@ -414,6 +540,7 @@ video_tear_down (
   video_va_ranges_set = 0;
   pil_video_halt ();
   secure_memset (video_vars, 0, sizeof (video_vars));
+
   return 0;
 }
 
@@ -448,7 +575,7 @@ video_bring_up (
 
     for (i = 0; i < phNum; i++) {
       if (ElfFile_getSegmentInfo (ef, i, &seg)) {
-        hyp_log (3u, "%s Segment info failed", __func__);
+        HYP_LOGN (HYP_LOG_ERROR, "%s Segment info failed", __func__);
         return 1;
       }
 
@@ -468,7 +595,7 @@ video_bring_up (
   }
 
   if (fw_start != 0) {
-    hyp_log (3u, "%s Invalid FW addresses", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s Invalid FW addresses", __func__);
     return 1;
   }
 
@@ -482,7 +609,7 @@ video_bring_up (
 
   err = video_init_and_start ();
   if (err) {
-    hyp_log (3u, "%s Enabling processor failed", __func__);
+    HYP_LOGN (HYP_LOG_ERROR, "%s Enabling processor failed", __func__);
     return 0;
   }
 
@@ -507,13 +634,14 @@ video_init_and_start (
   video_start_state_t  err;
 
   if (!(video_fw_loaded & 1)) {
-    hyp_log (3u, "%s FW not loaded", __func__);
+    HYP_LOGN (HYP_LOG_ERROR, "%s FW not loaded", __func__);
     return V_FW_NOT_LOADED;
   }
 
   video_enable_clks ();
+
   if (!pil_video_is_halted ()) {
-    hyp_log (3u, "%s Not halted", __func__);
+    HYP_LOGN (HYP_LOG_ERROR, "%s Not halted", __func__);
     return V_ALREADY_UP;
   }
 
@@ -521,6 +649,7 @@ video_init_and_start (
   video_program_sec_sid_registers ();
   pil_video_enable ();
   err = V_SUCCESS;
+
   return err;
 }
 
@@ -550,32 +679,33 @@ video_set_va_ranges (
   boolean  video_has_nonpxl;
 
   if ((video_fw_loaded != 1) || (video_va_ranges_set == 1)) {
-    hyp_log (3u, "%s FW not loaded", __func__);
+    HYP_LOGN (HYP_LOG_ERROR, "%s FW not loaded", __func__);
     return 1;
   }
 
   video_has_nonpxl = (video_get_hw_ver () >> 17) >= 0x801;
   if (!cpa_size || (!cp_nonpixel_size && video_has_nonpxl)) {
-    hyp_log (3u, "%s CP/Nonpxl sizes invalid", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s CP/Nonpxl sizes invalid", __func__);
     return 1;
   }
 
   if (cpa_start) {
-    hyp_log (3u, "%s CPA start invalid", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s CPA start invalid", __func__);
     return 1;
   }
 
   cp_nonpxl_end = cp_nonpixel_start + cp_nonpixel_size - 1;
   image_start   = video_vars[0].start;
   image_end     = video_vars[0].end;
+
   if ((cp_nonpxl_end < cp_nonpixel_start) && video_has_nonpxl) {
-    hyp_log (3u, "%s CPA start/end invalid", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s CPA start/end invalid", __func__);
     return 1;
   }
 
   cpa_end = cpa_size - 1;
   if (image_end > cpa_end) {
-    hyp_log (3u, "%s Image start/end invalid", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s Image start/end invalid", __func__);
     return 1;
   }
 
@@ -585,7 +715,7 @@ video_set_va_ranges (
         || ((image_start <= cp_nonpxl_end) && (cp_nonpxl_end <= image_end))
         || ((image_start >= cp_nonpixel_start) && (image_end <= cp_nonpxl_end))))
   {
-    hyp_log (3u, "%s CPnonpxl check failed", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s CPnonpxl check failed", __func__);
     return 1;
   }
 
@@ -596,6 +726,7 @@ video_set_va_ranges (
   video_program_vars ();
   video_va_ranges_set = 1;
   ret                 = 0;
+
   return ret;
 }
 
@@ -637,6 +768,7 @@ video_program_vars (
   video_has_nonpxl = (video_get_hw_ver () >> 17) >= 0x801;
   pil_video_program_fw_vars (video_vars[0].start, video_vars[0].end);
   pil_video_program_cpa_vars (video_vars[1].start, video_vars[1].end);
+
   if (video_has_nonpxl) {
     pil_video_program_nonpix_vars (video_vars[2].start, video_vars[2].end);
   }
@@ -662,6 +794,7 @@ video_get_fw_range (
 
   rsp[0] = (uint32_t)video_vars[0].start;
   rsp[1] = (uint32_t)video_vars[0].end;
+
   return 0;
 }
 
@@ -680,6 +813,7 @@ video_set_state (
   int  rsp;
 
   rsp = 0;
+
   switch (state) {
     case 0:
       pil_video_halt ();
@@ -691,7 +825,7 @@ video_set_state (
 
       ret = video_init_and_start ();
       if (ret > V_ALREADY_UP) {
-        hyp_log (3u, "%s Init-and-start failed", __func__);
+        HYP_LOGN (HYP_LOG_ERROR, "%s Init-and-start failed", __func__);
         rsp = 1;
       }
 
@@ -704,7 +838,7 @@ video_set_state (
       break;
 
     default:
-      hyp_log (3u, "%s Invalid state", __func__);
+      HYP_LOGN (HYP_LOG_ERROR, "%s Invalid state", __func__);
       rsp = 1;
       break;
   }

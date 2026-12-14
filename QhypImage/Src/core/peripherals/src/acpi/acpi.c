@@ -8,6 +8,8 @@
   over copies of the tables listed in XSDT_TABLES_INFO, hands the memory
   back to HLOS and asks TZ to unlock it.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -27,6 +29,7 @@
 #define ACPI_HEADER_INFO_SIGNATURE  ACPI_SIGNATURE_32 ('A', 'C', 'P', 'I')
 #define ACPI_CSRT_SIGNATURE         ACPI_SIGNATURE_32 ('C', 'S', 'R', 'T')
 #define ACPI_MADT_SIGNATURE         ACPI_SIGNATURE_32 ('A', 'P', 'I', 'C')
+#define ACPI_SDEV_SIGNATURE         ACPI_SIGNATURE_32 ('S', 'D', 'E', 'V')
 #define ACPI_XSDT_SIGNATURE         ACPI_SIGNATURE_32 ('X', 'S', 'D', 'T')
 
 //
@@ -42,21 +45,21 @@
 //
 // Image layout limits.
 //
-#define ACPI_ELF_MAX_SEGMENTS       66
-#define ACPI_MAX_TABLES             64
+#define ACPI_ELF_MAX_SEGMENTS  66
+#define ACPI_MAX_TABLES        64
 
 //
 // Access permissions for pil_acpi_map_memory.
 //
-#define AC_PERM_X                   0x1
-#define AC_PERM_W                   0x2
-#define AC_PERM_R                   0x4
+#define AC_PERM_X  0x1
+#define AC_PERM_W  0x2
+#define AC_PERM_R  0x4
 
 //
 // TZ PIL unlock call for the ACPI image.
 //
-#define TZ_PIL_UNLOCK_AREA_ID       0x02000206
-#define TZ_PIL_UNLOCK_AVMID         0x7FFFFFFF
+#define TZ_PIL_UNLOCK_AREA_ID  0x02000206
+#define TZ_PIL_UNLOCK_AVMID    0x7FFFFFFF
 
 //
 // Local functions
@@ -79,7 +82,12 @@ hyp_acpi_update_checksum (
 // Data
 //
 
-/* 0x8575ad24 HYP_RW */
+#if QHYP_SDM855
+
+//
+// Every table is required.
+//
+/* SDM855 0x85761d50 HYP_RW */
 static XSDT_TABLE  XSDT_TABLES_INFO[6] = {
   { .signature = ACPI_SIGNATURE_32 ('I', 'O', 'R', 'T') },
   { .signature = ACPI_SIGNATURE_32 ('A', 'P', 'I', 'C') },
@@ -89,12 +97,32 @@ static XSDT_TABLE  XSDT_TABLES_INFO[6] = {
   { .signature = ACPI_SIGNATURE_32 ('M', 'C', 'F', 'G') }
 };
 
+#else
+
+//
+// SDEV is optional: an image without it gets an XSDT without it.
+//
+/* 0x8575ad24 HYP_RW */
+static XSDT_TABLE  XSDT_TABLES_INFO[7] = {
+  { .signature = ACPI_SIGNATURE_32 ('I', 'O', 'R', 'T') },
+  { .signature = ACPI_SIGNATURE_32 ('A', 'P', 'I', 'C') },
+  { .signature = ACPI_SIGNATURE_32 ('C', 'S', 'R', 'T') },
+  { .signature = ACPI_SDEV_SIGNATURE },
+  { .signature = ACPI_SIGNATURE_32 ('G', 'T', 'D', 'T') },
+  { .signature = ACPI_SIGNATURE_32 ('F', 'A', 'C', 'P') },
+  { .signature = ACPI_SIGNATURE_32 ('M', 'C', 'F', 'G') }
+};
+
+#endif
+
 /* 0x858a9d78 HYP_ZI */
 static XSDT_INFORMATION  XSDT_INFO;
 
 //
 // Code
 //
+
+#if !QHYP_SDM855
 
 /**
   Hand [inputAddr, inputAddr + size) from the srcVM VMs to the destVM VMs
@@ -121,7 +149,7 @@ pil_acpi_map_memory (
   ACDestinationVmAndMemAttrType  *mem_attr;
 
   if ((num_src_vm == 0) || (num_dest_vm == 0)) {
-    hyp_log (3u, "Invalid src/destVm", __func__);
+    hyp_log (HYP_LOG_ERROR, "Invalid src/destVm", __func__);
     ret = 1;
   } else {
     ACMapAddrType  mapping;
@@ -148,7 +176,7 @@ pil_acpi_map_memory (
                                                   num_dest_vm * sizeof (ACDestinationVmAndMemAttrType)
                                                   );
     if (mem_attr == NULL) {
-      hyp_log (3u, "Invalid Memory attributes", __func__);
+      hyp_log (HYP_LOG_ERROR, "Invalid Memory attributes", __func__);
       return 1;
     }
 
@@ -169,7 +197,7 @@ pil_acpi_map_memory (
 
     ret = ACMapMemoryRangeExt (mem_attr, num_dest_vm, (ACVirtualMachineId *)srcVM, num_src_vm, &mapping, 1);
     if (ret != 0) {
-      hyp_log (3u, "ACMapMemoryRangeExt failed", __func__);
+      hyp_log (HYP_LOG_ERROR, "ACMapMemoryRangeExt failed", __func__);
       ret = 1;
     } else if (vaddr != NULL) {
       *vaddr = mapping.uInputAddr;
@@ -180,6 +208,8 @@ pil_acpi_map_memory (
 
   return ret;
 }
+
+#endif
 
 /**
   TRUE if si_a + si_b overflows.
@@ -250,12 +280,14 @@ hyp_get_acpi_info (
         }
 
         seg_start_addr = seg.paddr + PILSubsys_getMemOffset (subsys_info_ptr);
+
         if (seg.memsz < sizeof (ACPI_HEADER_INFO)) {
           return 1;
         }
 
         acpi_header_info     = (ACPI_HEADER_INFO *)seg_start_addr;
         acpi_table_info_list = (ACPI_TABLE_INFO *)(seg_start_addr + sizeof (ACPI_HEADER_INFO));
+
         if (acpi_header_info->signature != ACPI_HEADER_INFO_SIGNATURE) {
           return 1;
         }
@@ -357,6 +389,7 @@ hyp_acpi_calculate_checksum8 (
 
   ret = 0;
   Sum = 0;
+
   for (Index = 0; Index < Size; Index++) {
     Sum = (UINT8)(Sum + Buffer[Index]);
   }
@@ -394,8 +427,9 @@ hyp_acpi_update_checksum (
 }
 
 /**
-  Record the address and sizes of every XSDT_TABLES_INFO table, and the
-  size of the XSDT to build over copies of them.
+  Record the address and sizes of every XSDT_TABLES_INFO table found, and
+  the size of the XSDT to build over copies of them. On SDM1000 a missing
+  SDEV is skipped; any other missing table is an error.
   Inlined into acpi_bring_up in stock (no symbol).
 **/
 static inline __attribute__ ((always_inline)) int
@@ -403,22 +437,21 @@ hyp_get_xsdt_info (
   PILSubsys  *subsys_info_ptr
   )
 {
-  UINT32           number_of_xsdt_tables;
   int              ret;
   size_t           xsdt_table_size;
   ACPI_TABLE_INFO  *acpi_table_info;
   UINT64           table_addr;
 
-  number_of_xsdt_tables = ARRAY_SIZE (XSDT_TABLES_INFO);
-  ret                   = 0;
-  xsdt_table_size       = 0;
-  acpi_table_info       = NULL;
-  table_addr            = 0;
+  ret             = 0;
+  xsdt_table_size = 0;
+  acpi_table_info = NULL;
+  table_addr      = 0;
 
+ #if QHYP_SDM855
   {
     unsigned int  i;
 
-    for (i = 0; i < number_of_xsdt_tables; i++) {
+    for (i = 0; i < ARRAY_SIZE (XSDT_TABLES_INFO); i++) {
       ret = hyp_get_acpi_info (subsys_info_ptr, XSDT_TABLES_INFO[i].signature, &acpi_table_info, &table_addr);
       if (ret != 0) {
         return ret;
@@ -431,8 +464,40 @@ hyp_get_xsdt_info (
     }
   }
 
-  XSDT_INFO.number_of_tables = number_of_xsdt_tables;
-  XSDT_INFO.xsdt_table_size  = xsdt_table_size + sizeof (ACPI_HEADER) + (number_of_xsdt_tables * sizeof (UINT64));
+  XSDT_INFO.number_of_tables = ARRAY_SIZE (XSDT_TABLES_INFO);
+ #else
+  XSDT_INFO.number_of_tables = 0;
+
+  {
+    unsigned int  i;
+
+    for (i = 0; i < ARRAY_SIZE (XSDT_TABLES_INFO); i++) {
+      ret = hyp_get_acpi_info (subsys_info_ptr, XSDT_TABLES_INFO[i].signature, &acpi_table_info, &table_addr);
+      if (ret != 0) {
+        if (XSDT_TABLES_INFO[i].signature == ACPI_SDEV_SIGNATURE) {
+          continue;
+        }
+
+        return ret;
+      }
+
+      XSDT_TABLES_INFO[i].baseAddress = table_addr;
+      XSDT_TABLES_INFO[i].memsize     = acpi_table_info->memsize;
+      XSDT_TABLES_INFO[i].filesize    = acpi_table_info->filesize;
+      xsdt_table_size                += acpi_table_info->memsize;
+      XSDT_INFO.number_of_tables++;
+    }
+  }
+ #endif
+
+  //
+  // As in stock, ret is that of the last table looked up.
+  //
+  if (ret != 0) {
+    return ret;
+  }
+
+  XSDT_INFO.xsdt_table_size = xsdt_table_size + sizeof (ACPI_HEADER) + (XSDT_INFO.number_of_tables * sizeof (UINT64));
 
   return ret;
 }
@@ -491,6 +556,7 @@ hyp_acpi_build_xsdt (
   //
   addr = (uint64_t)(xsdt_table_start_addr + XSDT_INFO.number_of_tables);
 
+ #if QHYP_SDM855
   {
     unsigned int  i;
 
@@ -513,6 +579,43 @@ hyp_acpi_build_xsdt (
       addr += XSDT_TABLES_INFO[i].memsize;
     }
   }
+ #else
+  //
+  // i walks XSDT_TABLES_INFO, j the XSDT entries. As in stock, an SDEV
+  // entry recorded by an earlier bring-up keeps its address.
+  //
+  {
+    unsigned int  i;
+    unsigned int  j;
+
+    j = 0;
+
+    for (i = 0; i < ARRAY_SIZE (XSDT_TABLES_INFO); i++) {
+      if (XSDT_TABLES_INFO[i].baseAddress == 0) {
+        if (XSDT_TABLES_INFO[i].signature != ACPI_SDEV_SIGNATURE) {
+          return 1;
+        }
+
+        continue;
+      }
+
+      if (XSDT_TABLES_INFO[i].memsize == 0) {
+        return 1;
+      }
+
+      memscpy (
+        (void *)addr,
+        XSDT_TABLES_INFO[i].memsize,
+        (void *)XSDT_TABLES_INFO[i].baseAddress,
+        XSDT_TABLES_INFO[i].memsize
+        );
+
+      xsdt_acpi_table->description_header[j++] = (UINT64 *)addr;
+
+      addr += XSDT_TABLES_INFO[i].memsize;
+    }
+  }
+ #endif
 
   ret = hyp_acpi_update_checksum (xsdt_header, xsdt_header->Length);
 
@@ -566,12 +669,14 @@ hyp_update_elf_acpi_checksum (
         }
 
         seg_start_addr = seg.paddr + PILSubsys_getMemOffset (subsys_info_ptr);
+
         if (seg.memsz < sizeof (ACPI_HEADER_INFO)) {
           return 1;
         }
 
         acpi_header_info     = (ACPI_HEADER_INFO *)seg_start_addr;
         acpi_table_info_list = (ACPI_TABLE_INFO *)(seg_start_addr + sizeof (ACPI_HEADER_INFO));
+
         if (acpi_header_info->signature != ACPI_HEADER_INFO_SIGNATURE) {
           return 1;
         }
@@ -633,6 +738,7 @@ hyp_get_xsdt_table_info (
   int  status;
 
   status = 1;
+
   if (xsdt_information != NULL) {
     if (XSDT_INFO.BaseAddress != NULL) {
       *xsdt_information = &XSDT_INFO;
@@ -656,25 +762,25 @@ hyp_acpi_preprocess_image (
 
   ret = hyp_acpi_update_soc_data (subsys_info_ptr);
   if (ret != 0) {
-    hyp_log (3u, "%s failure updating soc data", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s failure updating soc data", __func__);
     return ret;
   }
 
   ret = hyp_acpi_update_madt (subsys_info_ptr);
   if (ret != 0) {
-    hyp_log (3u, "%s failure updating MADT ACPI table", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s failure updating MADT ACPI table", __func__);
     return ret;
   }
 
   ret = hyp_update_elf_acpi_checksum (subsys_info_ptr);
   if (ret != 0) {
-    hyp_log (3u, "%s updating checksum of ACPI tables failed", __func__);
+    HYP_LOGN (HYP_LOG_ERROR, "%s updating checksum of ACPI tables failed", __func__);
     return ret;
   }
 
   ret = hyp_acpi_build_xsdt (subsys_info_ptr);
   if (ret != 0) {
-    hyp_log (3u, "%s failure updating XSDT info", __func__);
+    hyp_log (HYP_LOG_ERROR, "%s failure updating XSDT info", __func__);
     return ret;
   }
 
@@ -703,6 +809,23 @@ acpi_bring_up (
   dstVmid[0] = AC_VM_HYP;
   numDstvmid = ARRAY_SIZE (dstVmid);
 
+ #if QHYP_SDM855
+  ret = pil_map_memory (
+          subsys->cfg.VMs,
+          subsys->cfg.num_VMs,
+          dstVmid,
+          numDstvmid,
+          start,
+          start,
+          end - start,
+          AC_PERM_R | AC_PERM_W
+          );
+  if (ret != 0) {
+    HYP_LOGN (HYP_LOG_ERROR, "Failure mapping memory from HLOS to VM in %s.", __func__);
+    return ret;
+  }
+
+ #else
   ret = pil_acpi_map_memory (
           subsys->cfg.VMs,
           subsys->cfg.num_VMs,
@@ -715,15 +838,34 @@ acpi_bring_up (
           NULL
           );
   if (ret != 0) {
-    hyp_log (3u, "Failure mapping memory from HLOS to HYP VM in %s.", __func__);
+    hyp_log (HYP_LOG_ERROR, "Failure mapping memory from HLOS to HYP VM in %s.", __func__);
     return ret;
   }
 
+ #endif
+
   if (hyp_acpi_preprocess_image (subsys) != 0) {
-    hyp_log (3u, "Failure preprocessing ACPI table.");
+    HYP_LOGN (HYP_LOG_ERROR, "Failure preprocessing ACPI table.");
     return 1;
   }
 
+ #if QHYP_SDM855
+  ret = pil_map_memory (
+          dstVmid,
+          numDstvmid,
+          subsys->cfg.VMs,
+          subsys->cfg.num_VMs,
+          start,
+          start,
+          end - start,
+          AC_PERM_R | AC_PERM_W | AC_PERM_X
+          );
+  if (ret != 0) {
+    HYP_LOGN (HYP_LOG_ERROR, "Failure unmapping memory from HYP to HLOS VM in %s.", __func__);
+  }
+
+  return ret;
+ #else
   ret = pil_acpi_map_memory (
           dstVmid,
           numDstvmid,
@@ -736,7 +878,7 @@ acpi_bring_up (
           NULL
           );
   if (ret != 0) {
-    hyp_log (3u, "Failure unmapping memory from HYP to HLOS VM in %s.", __func__);
+    hyp_log (HYP_LOG_ERROR, "Failure unmapping memory from HYP to HLOS VM in %s.", __func__);
     return ret;
   }
 
@@ -749,10 +891,11 @@ acpi_bring_up (
           (uint32)PILSubsys_getImageID (subsys)
           );
   if (ret != 0) {
-    hyp_log (3u, "Failure unlocking ACPI in %s", __func__);
+    hyp_log (HYP_LOG_ERROR, "Failure unlocking ACPI in %s", __func__);
   }
 
   return ret;
+ #endif
 }
 
 /**

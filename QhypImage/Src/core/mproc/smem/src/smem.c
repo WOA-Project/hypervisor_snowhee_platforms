@@ -9,14 +9,12 @@
 
 #include "smem_internal.h"
 
-#define HYP_LOG_FATAL  4u
-
 //
 // Version words in the static allocation header.
 //
-#define SMEM_MAJOR_VERSION_MASK        0xFFFF0000u
-#define SMEM_LEGACY_VERSION_ID         0x000B0000u
-#define SMEM_VERSION_ID                0x000C0000u
+#define SMEM_MAJOR_VERSION_MASK  0xFFFF0000u
+#define SMEM_LEGACY_VERSION_ID   0x000B0000u
+#define SMEM_VERSION_ID          0x000C0000u
 
 //
 // Data
@@ -197,19 +195,20 @@ smem_version_set (
   } else if ((type >= SMEM_VERSION_FIRST) && (type <= SMEM_VERSION_LAST)) {
     version_array = smem_alloc (type, SMEM_VERSION_INFO_SIZE * sizeof (uint32));
     if (version_array == NULL) {
-      hyp_log (HYP_LOG_FATAL, "smem_version_set: Unable to allocate version array: type %d.", type);
+      HYP_LOGN (HYP_LOG_FATAL, "smem_version_set: Unable to allocate version array: type %d.", type);
       return FALSE;
     }
   } else {
     return FALSE;
   }
 
-  my_version                                  = version & mask;
+  my_version                                   = version & mask;
   version_array[SMEM_VERSION_THIS_HOST_INDEX] |= my_version;
 
   smem_os_mem_barrier ();
 
   match = TRUE;
+
   for (idx = 0; idx < SMEM_VERSION_INFO_SIZE; idx++) {
     other_version = version_array[idx] & mask;
     if ((other_version != 0) && (other_version != my_version)) {
@@ -308,7 +307,7 @@ smem_init (
   smem_info.max_items = smem_targ_max_items_get ();
 
   if (!smem_boot_init_check ()) {
-    hyp_log (HYP_LOG_FATAL, "SMEM is not initialized by Boot.");
+    HYP_LOGN (HYP_LOG_FATAL, "SMEM is not initialized by Boot.");
   }
 
   smem_spin_lock_init ();

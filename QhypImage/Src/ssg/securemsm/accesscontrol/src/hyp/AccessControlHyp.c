@@ -6,13 +6,12 @@
   wrappers around the SMMU AC back end, IO device assignment, SID to VM
   assignment, AC heap accounting and the hyp_assign timestamp log.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Qhyp/QhypInternal.h>
-
-#define HYP_LOG_ERROR  3u
-#define HYP_LOG_FATAL  4u
 
 #define DAL_SUCCESS  0
 
@@ -201,7 +200,7 @@ ACSubsysSecureChannelInit (
     // As in stock, the address of the failing channel's dstVM list is
     // logged as the subsystem ID.
     //
-    hyp_log (HYP_LOG_ERROR, "Failed to map TZ-subsys secure channel subsysID:%x ", ACTZSecChannels[rsp_idx].dstVM);
+    HYP_LOGN (HYP_LOG_ERROR, "Failed to map TZ-subsys secure channel subsysID:%x ", ACTZSecChannels[rsp_idx].dstVM);
   }
 
   return ret;
@@ -277,6 +276,7 @@ ACStaticConfigInit (
   }
 
   AcSmmuAutoTargetApertureUpdate (&p_aperture_groups_auto, &uStatic_aperture_size_auto);
+
   if (uACAutoPolicyEnable == 1) {
     return_value = ACSmmuStaticConfigAutoCustom (uSmmuDisable, (aperture *)p_aperture_groups_auto, uStatic_aperture_size_auto);
     if (return_value != AC_SUCCESS) {
@@ -312,6 +312,7 @@ ACStaticConfigInit (
   }
 
   hyp_mutex_init (&gAcMutex);
+
   return AC_SUCCESS;
 }
 
@@ -651,6 +652,7 @@ ACValidateSid (
 
   for (sid_idx = 0; sid_idx < uNumSIDs; sid_idx++) {
     found = FALSE;
+
     for (wl_idx = 0; wl_idx < uSidWhitelistCount; wl_idx++) {
       if (pSIDList[sid_idx] == sidWhitelist[wl_idx]) {
         found = TRUE;
@@ -742,11 +744,12 @@ ACAllocateMemory (
   )
 {
   if ((uSize >> 32) != 0) {
-    hyp_log (HYP_LOG_ERROR, "AC malloc parameter size more than 32 bits");
+    HYP_LOGN (HYP_LOG_ERROR, "AC malloc parameter size more than 32 bits");
     return NULL;
   }
 
   uACHypMemAllocSize += uSize;
+
   return hyp_malloc (uSize);
 }
 
@@ -760,7 +763,7 @@ ACFatalError (
   AC_ERROR_CODE  eError
   )
 {
-  hyp_log (HYP_LOG_FATAL, "Hyp Fatal from AC %x", eError);
+  HYP_LOGN (HYP_LOG_FATAL, "Hyp Fatal from AC %x", eError);
 }
 
 /**
@@ -905,18 +908,18 @@ ACIODeviceAssignMultipleDest (
     return AC_ERR_INCORRECT_DEVICE;
   }
 
-  if ((uNumSource - 1 > AC_VM_AUDIO_MDF - 1) || (uNumDestinations - 1 > AC_VM_AUDIO_MDF - 1)) {
+  if ((uNumSource - 1 > AC_VM_HIGHEST - 1) || (uNumDestinations - 1 > AC_VM_HIGHEST - 1)) {
     return AC_ERR_DST_NUM_INVALID;
   }
 
   for (i = 0; i < uNumSource; i++) {
-    if (pSourceVmList[i] > AC_VM_AUDIO_MDF) {
+    if (pSourceVmList[i] > AC_VM_HIGHEST) {
       return AC_ERR_INCORRECT_VM;
     }
   }
 
   for (i = 0; i < uNumDestinations; i++) {
-    if (pDestVMlist[i].dstVM > AC_VM_AUDIO_MDF) {
+    if (pDestVMlist[i].dstVM > AC_VM_HIGHEST) {
       return AC_ERR_INCORRECT_VM;
     }
   }
@@ -997,6 +1000,7 @@ ACIODeviceAssignMultipleDest (
   }
 
   eRetVal = AC_SUCCESS;
+
   for (i = 0; i < uNumDestinations; i++) {
     for (j = 0; j < uNumMappings; j++) {
       pMapAttr[j].uPermissions = pDestVMlist[i].dstVMperm;
@@ -1037,6 +1041,26 @@ ACIODeviceAssign (
 
   return ACIODeviceAssignMultipleDest (sDeviceName, &uSourceVm, 1, &destinationInfo, 1);
 }
+
+#if QHYP_SDM855
+
+/**
+  Common memory permission query: tail-calls ACHypGetMemoryPerm.
+
+  Original: 0x85737088
+**/
+uint32
+ACGetMemoryPermCommon (
+  uint64          uStart,
+  uint64          uSize,
+  ACMemoryVmInfo  *pVMInfo,
+  uint32          uVMInfoSize
+  )
+{
+  return ACHypGetMemoryPerm (uStart, uSize, pVMInfo, uVMInfoSize);
+}
+
+#else
 
 /**
   Common memory permission query. As in stock, checkTzMemoryList is
@@ -1089,6 +1113,7 @@ ACResetSharedChannel (
   }
 
   hyp_log (HYP_LOG_ERROR, "%s Channel not found.", __func__);
+
   return AC_FAILURE;
 
 found:
@@ -1097,16 +1122,18 @@ found:
   vm_map_attr.size       = ACTZSecChannels[i].IPAsize;
 
   if (VMMap (AC_VM_HYP, &vm_map_attr) != 0) {
-    hyp_log (HYP_LOG_ERROR, "%s Channel VMMap Failed.", __func__);
+    HYP_LOGN (HYP_LOG_ERROR, "%s Channel VMMap Failed.", __func__);
     return AC_FAILURE;
   }
 
   memset ((void *)ACTZSecChannels[i].IPAaddr, 0, ACTZSecChannels[i].IPAsize);
 
   if (VMUnmap (AC_VM_HYP, ACTZSecChannels[i].IPAaddr, ACTZSecChannels[i].IPAsize) != 0) {
-    hyp_log (HYP_LOG_ERROR, "%s Channel VMUnmap Failed.", __func__);
+    HYP_LOGN (HYP_LOG_ERROR, "%s Channel VMUnmap Failed.", __func__);
     return AC_FAILURE;
   }
 
   return AC_SUCCESS;
 }
+
+#endif

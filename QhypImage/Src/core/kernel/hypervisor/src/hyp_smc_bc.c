@@ -1,13 +1,14 @@
 /** @file
   QHYP port of core/kernel/hypervisor/src/hyp_smc_bc.c (SC8180X hyp.elf, TZ.XF.5.7).
 
+  Boot and power SMCs from the lower EL: PSCI CPU_ON / CPU_SUSPEND / FEATURES
+  / VERSION, boot address and AArch32/AArch64 mode switch handling, and the
+  TLB conflict abort handler.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Qhyp/QhypInternal.h>
-
-#define HYP_LOG_INFO   3u
-#define HYP_LOG_FATAL  4u
 
 //
 // hyp_get_execution_mode results.
@@ -105,6 +106,7 @@ hyp_handle_tlb_fault (
 {
   hyp_el1_tlb_conflict_counter++;
   hyp_perform_tlb_inval ();
+
   return 0;
 }
 
@@ -145,7 +147,7 @@ hyp_get_boot_context_id (
   )
 {
   if (cpu_num >= 8) {
-    hyp_log (HYP_LOG_FATAL, "cpu num error");
+    HYP_LOGN (HYP_LOG_FATAL, "cpu num error");
   }
 
   return psci_context_id[cpu_num];
@@ -382,7 +384,7 @@ hyp_psci_cpu_suspend (
 
   if (!first_suspend_flag) {
     first_suspend_flag = TRUE;
-    hyp_log (HYP_LOG_INFO, "first suspend time: %lu", hyp_get_uptime_usecs ());
+    HYP_LOGN (HYP_LOG_ERROR, "first suspend time: %lu", hyp_get_uptime_usecs ());
   }
 
   hlos_in_aarch64[cpu_id] = (get_hcr_el2 () >> HCR_EL2_RW_SHIFT) & 1;
@@ -431,7 +433,7 @@ hyp_psci_cpu_default_suspend (
 
   if (!first_suspend_flag) {
     first_suspend_flag = TRUE;
-    hyp_log (HYP_LOG_INFO, "first default_suspend time: %lu", hyp_get_uptime_usecs ());
+    HYP_LOGN (HYP_LOG_ERROR, "first default_suspend time: %lu", hyp_get_uptime_usecs ());
   }
 
   return hyp_tzComm_wrapper (smc_id, hyp_psci_entry_addr, context_id, 0, 0, 0, 0, tracker, 0);
@@ -517,7 +519,7 @@ hyp_psci_cpu_on (
 
     if (!first_cpuon_flag) {
       first_cpuon_flag = TRUE;
-      hyp_log (HYP_LOG_INFO, "first psci cpuon time: %lu", hyp_get_uptime_usecs ());
+      HYP_LOGN (HYP_LOG_ERROR, "first psci cpuon time: %lu", hyp_get_uptime_usecs ());
     }
 
     return hyp_tzComm_wrapper (smc_id, target_cpu, hyp_psci_entry_addr, context_id, 0, 0, 0, tracker, 0);

@@ -40,13 +40,13 @@
 //
 // Values programmed into the CBn_* register fields.
 //
-#define SMMU_TCR2_SEP_UPSTREAM         7
-#define SMMU_TTBCR_ORGN_WB_WA          3
-#define SMMU_SCTLR_SHCFG_NSH           3
-#define SMMU_SCTLR_S1_MEMATTR          5
-#define SMMU_SCTLR_S2_MEMATTR          0xF
-#define SMMU_SCTLR_NSCFG_SECURE        2
-#define SMMU_SCTLR_NSCFG_NON_SECURE    3
+#define SMMU_TCR2_SEP_UPSTREAM       7
+#define SMMU_TTBCR_ORGN_WB_WA        3
+#define SMMU_SCTLR_SHCFG_NSH         3
+#define SMMU_SCTLR_S1_MEMATTR        5
+#define SMMU_SCTLR_S2_MEMATTR        0xF
+#define SMMU_SCTLR_NSCFG_SECURE      2
+#define SMMU_SCTLR_NSCFG_NON_SECURE  3
 
 //
 // smmu_dev_cb_info[] list terminator and the "taken" marker of a cb_info.
@@ -70,7 +70,7 @@
 //
 
 /* 0x858aad1c HYP_ZI */
-SMMU_MMUContext_t  aSMMU_MMUContext[48];
+SMMU_MMUContext_t  aSMMU_MMUContext[AC_VM_LAST];
 
 /* 0x858b0e9c HYP_ZI */
 uint32  g_SMMU_GPU_Power_Down;
@@ -291,6 +291,7 @@ SMMU_ConfigCBTranslation (
     sctlr.formatted.translation_stage.s2.BSU     = 0;
     sctlr.formatted.translation_stage.s2.FB      = 0;
     sctlr.formatted.translation_stage.s2.MEMATTR = SMMU_SCTLR_S2_MEMATTR;
+
     if (vmid == AC_VM_VIDEO_FW) {
       sctlr.formatted.translation_stage.s2.HUPCF = 1;
       sctlr.formatted.translation_stage.s2.CFCFG = 0;
@@ -330,6 +331,7 @@ SMMU_APPLY_SW_WA (
   soc_hw_version_type  socHWInfo;
 
   socHWInfo.raw = HWIO_TCSR_SOC_HW_VERSION_IN;
+
   return (socHWInfo.formatted.uPlatformId == SMMU_SW_WA_PLATFORM_ID)
          && (socHWInfo.formatted.uChipId == SMMU_SW_WA_CHIP_ID)
          && (socHWInfo.formatted.uMajorVersion == SMMU_SW_WA_MAJOR_VERSION);
@@ -372,7 +374,7 @@ SMMU_TLBInvalidateByAddrCallback (
     }
 
     if (SMMU_IsClockPowerDomainOn ((SMMUDeviceId_t)devId, &bClkPwrDomainOn) != SMMU_ERR_OK) {
-      hyp_log (4, "SMMU_TLBInvalidateByAddrCallback: SMMU_IsClockPowerDomainOn() failed for devid=%x!!", devId);
+      HYP_LOGN (HYP_LOG_FATAL, "SMMU_TLBInvalidateByAddrCallback: SMMU_IsClockPowerDomainOn() failed for devid=%x!!", devId);
     }
 
     //
@@ -433,7 +435,7 @@ SMMU_PostUpdateCallback (
     baseVirtAddr           = pSMMUDeviceConfigEntry->baseVirtAddr;
 
     if (SMMU_IsClockPowerDomainOn ((SMMUDeviceId_t)devId, &bClkPwrDomainOn) != SMMU_ERR_OK) {
-      hyp_log (4, "SMMU_PostUpdateCallback: SMMU_IsClockPowerDomainOn() failed for devid=%x!!", devId);
+      HYP_LOGN (HYP_LOG_FATAL, "SMMU_PostUpdateCallback: SMMU_IsClockPowerDomainOn() failed for devid=%x!!", devId);
     }
 
     if (!bClkPwrDomainOn) {
@@ -494,7 +496,7 @@ SMMU_PostUpdateCallbackEco (
     baseVirtAddr           = pSMMUDeviceConfigEntry->baseVirtAddr;
 
     if (SMMU_IsClockPowerDomainOn ((SMMUDeviceId_t)devId, &bClkPwrDomainOn) != SMMU_ERR_OK) {
-      hyp_log (4, "SMMU_PostUpdateCallback: SMMU_IsClockPowerDomainOn() failed for devid=%x!!", devId);
+      HYP_LOGN (HYP_LOG_FATAL, "SMMU_PostUpdateCallback: SMMU_IsClockPowerDomainOn() failed for devid=%x!!", devId);
     }
 
     if (!bClkPwrDomainOn) {
@@ -623,7 +625,7 @@ smmu_update_stream_ids (
 
   p_s1_entry = SMMU_findUnusedS1CBConfigEntry (smmuDeviceID);
   if (p_s1_entry == NULL) {
-    hyp_log (3, "SMMU reconf. failed: No available S1 CB.");
+    HYP_LOGN (HYP_LOG_ERROR, "SMMU reconf. failed: No available S1 CB.");
     return FALSE;
   }
 
@@ -641,26 +643,38 @@ smmu_update_stream_ids (
     master = masterId[i];
 
     //
-    // As in stock, an unknown master is not checked for (NULL dereference).
+    // As in stock, SDM1000 does not check for an unknown master (NULL
+    // dereference).
     //
-    p_sid_info     = smmu_get_master_sid_info (master);
+    p_sid_info = smmu_get_master_sid_info (master);
+ #if QHYP_SDM855
+    if (p_sid_info == NULL) {
+      HYP_LOGN (HYP_LOG_ERROR, "SMMU reconf. failed: Could not find Sid information.");
+      return FALSE;
+    }
+
+ #endif
     p_old_cb_entry = SMMU_GetCBConfigEntry (p_sid_info->devid, p_sid_info->current_owner_cb_idx);
     if (p_old_cb_entry == NULL) {
-      hyp_log (3, "SMMU reconf. failed: Could not find CB.");
+ #if QHYP_SDM855
+      HYP_LOGN (HYP_LOG_ERROR, "SMMU reconf. failed: Could not find CB.");
+ #else
+      hyp_log (HYP_LOG_ERROR, "SMMU reconf. failed: Could not find CB.");
+ #endif
       return FALSE;
     }
 
     for (sid_idx = 0; sid_idx < p_old_cb_entry->uNumCfgSIDs; sid_idx++) {
       if (p_old_cb_entry->uMaskedSIDs[sid_idx] == p_sid_info->uMaskedSID) {
-        p_old_cb_entry->uMaskedSIDs[sid_idx] &= SMMU_SID_OWNED_MASK;
+        p_old_cb_entry->uMaskedSIDs[sid_idx]              &= SMMU_SID_OWNED_MASK;
         p_s1_entry->uMaskedSIDs[p_s1_entry->uNumCfgSIDs++] = p_sid_info->uMaskedSID;
-        found = TRUE;
+        found                                              = TRUE;
         break;
       }
     }
 
     if (!found) {
-      hyp_log (3, "SMMU reconf. failed: SID not found: 0x%x", p_sid_info->uMaskedSID);
+      HYP_LOGN (HYP_LOG_ERROR, "SMMU reconf. failed: SID not found: 0x%x", p_sid_info->uMaskedSID);
       return FALSE;
     }
   }
@@ -709,6 +723,7 @@ SMMU_CBReconfigure (
   if (rc != SMMU_ERR_OK) {
     SMMU_mutex_unlock (SMMU_MUTEX_TYPE_HWIO, smmuDeviceID, 0, 0);
     SMMU_disable_clock (smmuDeviceID);
+
     return rc;
   }
 
@@ -752,14 +767,14 @@ SMMU_Reconfigure (
   }
 
   if ((p_cb_info == NULL) || (*ctxBankNumber == SMMU_CB_IDX_INVALID)) {
-    hyp_log (3, "SMMU reconf. failed: Oh, noes, CB resource exhaustion!");
+    HYP_LOGN (HYP_LOG_ERROR, "SMMU reconf. failed: Oh, noes, CB resource exhaustion!");
     ret = SMMU_RECONF_ERR_FAILED;
     goto exit;
   }
 
   p_new_s2_cb_entry = SMMU_GetCBConfigEntry (devid, *ctxBankNumber);
   if (p_new_s2_cb_entry == NULL) {
-    hyp_log (3, "SMMU reconf. failed: Ooops, internal error.");
+    hyp_log (HYP_LOG_ERROR, "SMMU reconf. failed: Ooops, internal error.");
     ret = SMMU_RECONF_ERR_INTERNAL;
     goto exit;
   }
@@ -783,7 +798,7 @@ SMMU_Reconfigure (
   }
 
   if (result != SMMU_ERR_OK) {
-    hyp_log (3, "SMMU reconf. failed: Error from SMMU driver: 0x%x", result);
+    HYP_LOGN (HYP_LOG_ERROR, "SMMU reconf. failed: Error from SMMU driver: 0x%x", result);
     ret = SMMU_RECONF_ERR_FAILED;
     goto exit;
   }

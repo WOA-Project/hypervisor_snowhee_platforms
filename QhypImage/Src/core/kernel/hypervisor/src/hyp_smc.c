@@ -6,110 +6,109 @@
   syscall table with its indirect parameter buffers, and forwarding of
   everything else to TZ. Also holds the syscalls hyp_smc.c registers itself.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Qhyp/QhypInternal.h>
 
-#define HYP_LOG_ERROR  3u
-#define HYP_LOG_FATAL  4u
-
 //
 // SMC function ID fields.
 //
-#define SMC_FAST_CALL                   0x80000000u
-#define SMC_64                          0x40000000u
-#define SMC_OWNER_ID(id)                (((id) >> 24) & 0x3F)
-#define SMC_RESERVED_FIELD(id)          (((id) >> 16) & 0xFF)
-#define SMC_OWNER_ID_MASK               0x3F000000u
-#define SMC_FUNC_ID_MASK                0x0000FFFFu
-#define SMC_APP_ID_MASK                 0x000000FFu
-#define SMC_TRUSTED_APP_OWNER_MASK      0x3E000000u
-#define SMC_TRUSTED_APP_OWNER_ID        0x30000000u
-#define SMC_RESERVED_FIELD_TRUSTED_OS   0xFF
-#define SMC_ID_MASK                     0x3FFFFFFFu
-#define SMC_HYPX_ID_MASK                0xFFFFFF00u
-#define SMC_PARAM_ID_NARGS(param_id)    ((param_id) & 0xF)
-#define SMC_MAX_NARGS                   10
-#define SMC_MAX_REG_ARGS                4
+#define SMC_FAST_CALL  0x80000000u
+#define SMC_64         0x40000000u
+#define SMC_OWNER_ID(id)        (((id) >> 24) & 0x3F)
+#define SMC_RESERVED_FIELD(id)  (((id) >> 16) & 0xFF)
+#define SMC_OWNER_ID_MASK              0x3F000000u
+#define SMC_FUNC_ID_MASK               0x0000FFFFu
+#define SMC_APP_ID_MASK                0x000000FFu
+#define SMC_TRUSTED_APP_OWNER_MASK     0x3E000000u
+#define SMC_TRUSTED_APP_OWNER_ID       0x30000000u
+#define SMC_RESERVED_FIELD_TRUSTED_OS  0xFF
+#define SMC_ID_MASK                    0x3FFFFFFFu
+#define SMC_HYPX_ID_MASK               0xFFFFFF00u
+#define SMC_PARAM_ID_NARGS(param_id)  ((param_id) & 0xF)
+#define SMC_MAX_NARGS     10
+#define SMC_MAX_REG_ARGS  4
 
-#define SMC_OWNER_ARM                   0
-#define SMC_OWNER_OEM                   3
-#define SMC_OWNER_STANDARD              4
-#define SMC_OWNER_TRUSTED_OS_START      50
-#define SMC_OWNER_TRUSTED_OS_END        63
+#define SMC_OWNER_ARM               0
+#define SMC_OWNER_OEM               3
+#define SMC_OWNER_STANDARD          4
+#define SMC_OWNER_TRUSTED_OS_START  50
+#define SMC_OWNER_TRUSTED_OS_END    63
 
-#define SMC_OEM_FUNC_IMAGE_MANAGER      1
+#define SMC_OEM_FUNC_IMAGE_MANAGER  1
 
 //
 // hyp_make_smc arguments.
 //
-#define HYP_SMC_PARAM_ID_RSP            0x80000000u   // A response buffer follows the arguments.
-#define HYP_SMC_AVMID_NONE              0x7FFFFFFFu
-#define HYP_SMC_AARCH64                 1u
-#define HYP_SMC_FASTCALL                1u
+#define HYP_SMC_PARAM_ID_RSP  0x80000000u             // A response buffer follows the arguments.
+#define HYP_SMC_AVMID_NONE    0x7FFFFFFFu
+#define HYP_SMC_AARCH64       1u
+#define HYP_SMC_FASTCALL      1u
 
 //
 // TZ syscalls.
 //
-#define TZ_RPM_HALT_XPU_UNLOCK_ID       0x0200030Fu
-#define TZ_RPM_HALT_SUPPORTED_ID        0x02000310u
-#define TZ_INFO_IS_SVC_AVAILABLE_ID     0x02000601u
-#define TZ_INFO_GET_FEATURE_VERSION_ID  0x02000603u
-#define TZ_APPS_REGION_NOTIFICATION_ID  0x32000105u
+#define TZ_RPM_HALT_XPU_UNLOCK_ID             0x0200030Fu
+#define TZ_RPM_HALT_SUPPORTED_ID              0x02000310u
+#define TZ_INFO_IS_SVC_AVAILABLE_ID           0x02000601u
+#define TZ_INFO_GET_FEATURE_VERSION_ID        0x02000603u
+#define TZ_APPS_REGION_NOTIFICATION_ID        0x32000105u
 #define TZ_APPS_REGION_NOTIFICATION_PARAM_ID  0x22u
 
 //
 // TZ feature whose version query answers SMC_ERR_BUSY while TZ is busy.
 //
-#define TZ_BUSY_QUERY_FEATURE           10
+#define TZ_BUSY_QUERY_FEATURE  10
 
 //
 // PSCI (owner 4) function IDs, without the call type bits.
 //
-#define PSCI_VERSION_ID                 0x04000000u
-#define PSCI_CPU_SUSPEND_ID             0x04000001u
-#define PSCI_CPU_OFF_ID                 0x04000002u
-#define PSCI_CPU_ON_ID                  0x04000003u
-#define PSCI_FEATURES_ID                0x0400000Au
-#define PSCI_CPU_FREEZE_ID              0x0400000Bu
-#define PSCI_CPU_DEFAULT_SUSPEND_ID     0x0400000Cu
-#define PSCI_POWER_WFI_ID               0x04000021u
+#define PSCI_VERSION_ID              0x04000000u
+#define PSCI_CPU_SUSPEND_ID          0x04000001u
+#define PSCI_CPU_OFF_ID              0x04000002u
+#define PSCI_CPU_ON_ID               0x04000003u
+#define PSCI_FEATURES_ID             0x0400000Au
+#define PSCI_CPU_FREEZE_ID           0x0400000Bu
+#define PSCI_CPU_DEFAULT_SUSPEND_ID  0x0400000Cu
+#define PSCI_POWER_WFI_ID            0x04000021u
 
 //
 // SMCCC Arm architecture calls.
 //
-#define SMCCC_VERSION_ID                0x80000000u
-#define SMCCC_ARCH_FEATURES_ID          0x80000001u
-#define SMCCC_ARCH_WORKAROUND_2_ID      0x80007FFFu
-#define SMCCC_ARCH_WORKAROUND_1_ID      0x80008000u
-#define SMCCC_VERSION_1_1               0x10001
-#define SMCCC_SUCCESS                   0
-#define SMCCC_NOT_REQUIRED              (-2)
+#define SMCCC_VERSION_ID            0x80000000u
+#define SMCCC_ARCH_FEATURES_ID      0x80000001u
+#define SMCCC_ARCH_WORKAROUND_2_ID  0x80007FFFu
+#define SMCCC_ARCH_WORKAROUND_1_ID  0x80008000u
+#define SMCCC_VERSION_1_1           0x10001
+#define SMCCC_SUCCESS               0
+#define SMCCC_NOT_REQUIRED          (-2)
 
 //
 // Hypervisor memory map of the RPM regions handed to HLOS.
 //
-#define RPM_CODE_RAM_BASE               0x00200000
-#define RPM_CODE_RAM_SIZE               0x00028000
-#define RPM_DATA_RAM_BASE               0x00290000
-#define RPM_DATA_RAM_SIZE               0x00014000
-#define RPM_MSG_RAM_BASE                0x00778000
-#define RPM_MSG_RAM_SIZE                0x00006000
+#define RPM_CODE_RAM_BASE  0x00200000
+#define RPM_CODE_RAM_SIZE  0x00028000
+#define RPM_DATA_RAM_BASE  0x00290000
+#define RPM_DATA_RAM_SIZE  0x00014000
+#define RPM_MSG_RAM_BASE   0x00778000
+#define RPM_MSG_RAM_SIZE   0x00006000
 
 //
 // Saved EL1 register frames on the percore stack (see Hypx_read_write_reg).
 //
-#define HYPX_REG_FIRST                  4
-#define HYPX_REG_LAST                   30
-#define HYPX_REG_FIRST_CALLEE_SAVED     18
-#define HYPX_GPREGS_FRAME_OFFSET        0x70
-#define HYP_DYNAMIC_STACK_SIZE          0x2000
+#define HYPX_REG_FIRST               4
+#define HYPX_REG_LAST                30
+#define HYPX_REG_FIRST_CALLEE_SAVED  18
+#define HYPX_GPREGS_FRAME_OFFSET     0x70
+#define HYP_DYNAMIC_STACK_SIZE       0x2000
 
 //
 // Indirect parameter buffer: arguments 4..10 (7 registers).
 //
-#define SMC_INDIRECT_PARAM_COUNT        7
+#define SMC_INDIRECT_PARAM_COUNT  7
 
 //
 // Data
@@ -142,11 +141,15 @@ hyp_syscall_entry_t  hyp_syscall_entry_blockTZ_ASSIGN_IO_RANGE = { .smc_id = 0x2
 /* 0x85759430 HYP_CODE2 */
 hyp_syscall_entry_t  hyp_syscall_entry_blockHYP_PRNG_GETDATA_ID = { .smc_id = 0x2000a02, .param_id = 0x22, .func = hyp_block_hlos_smc_call };
 
+#if !QHYP_SDM855
+
 /* 0x85759448 HYP_CODE2 */
 hyp_syscall_entry_t  hyp_syscall_entry_blockTZ_SMMU_TRANSFER_NS_FAULT_INT_ID = { .smc_id = 0x2001504, .func = hyp_block_hlos_smc_call };
 
 /* 0x85759460 HYP_CODE2 */
 hyp_syscall_entry_t  hyp_syscall_entry_blockTZ_SECURE_MOR_REGIONS_ID = { .smc_id = 0x200090b, .param_id = 0x13, .func = hyp_block_hlos_smc_call };
+
+#endif
 
 //
 // 0x8575abf0 / 0x8575abf8 HYP_RW: hyp_syscall_start/end.
@@ -207,6 +210,7 @@ Hypx_read_write_reg (
   }
 
   reg_to_modify = (uint64 *)hyp_get_percore_stack (hyp_current_cpu ());
+
   if (reg_index < HYPX_REG_FIRST_CALLEE_SAVED) {
     reg_to_modify = (uint64 *)((uint8 *)reg_to_modify + HYPX_GPREGS_FRAME_OFFSET) + (reg_index - HYPX_REG_FIRST);
   } else {
@@ -286,7 +290,7 @@ hyp_share_rpm_region (
 
   err = VMMap (AC_VM_HLOS, &vmap_attr);
   if (err != 0) {
-    hyp_log (HYP_LOG_ERROR, "Failed to map RPM Msg Region to HLOS using VMMap ");
+    HYP_LOGN (HYP_LOG_ERROR, "Failed to map RPM Msg Region to HLOS using VMMap ");
     return err;
   }
 
@@ -341,7 +345,7 @@ hyp_unmap_apps_region_notif (
     return err;
   }
 
-  hyp_log (HYP_LOG_ERROR, "Is TZ APP region mapped to HLOS VM = %d", mapStatus);
+  HYP_LOGN (HYP_LOG_ERROR, "Is TZ APP region mapped to HLOS VM = %d", mapStatus);
 
   if (mapStatus == VM_MAPPED) {
     dest_list.eDestinationVm = AC_VM_HLOS_UNMAPPED;
@@ -370,12 +374,12 @@ hyp_unmap_apps_region_notif (
     return err;
   }
 
-  hyp_log (HYP_LOG_ERROR, "Is TZ APP region mapped to HYP VM = %d", mapStatus);
+  HYP_LOGN (HYP_LOG_ERROR, "Is TZ APP region mapped to HYP VM = %d", mapStatus);
 
   if (mapStatus == VM_MAPPED) {
     vmMapRet = VMUnmap_NoCommit_Forced (AC_VM_HYP, app_rgn_addr, app_rgn_size);
     if (vmMapRet != E_SUCCESS) {
-      hyp_log (HYP_LOG_FATAL, "remap_region: Failed to unmap region from EL2 0x%x:0x%x", app_rgn_addr, app_rgn_size);
+      HYP_LOGN (HYP_LOG_FATAL, "remap_region: Failed to unmap region from EL2 0x%x:0x%x", app_rgn_addr, app_rgn_size);
     }
 
     //
@@ -391,7 +395,7 @@ hyp_unmap_apps_region_notif (
     if (vmMapRet != E_SUCCESS) {
       hyp_log (HYP_LOG_FATAL, "Failed to remap TZ APPS region from EL2");
     } else {
-      hyp_log (HYP_LOG_ERROR, "Mapped TZ APPS region as non-cached to EL2");
+      HYP_LOGN (HYP_LOG_ERROR, "Mapped TZ APPS region as non-cached to EL2");
     }
   }
 
@@ -405,7 +409,7 @@ hyp_unmap_apps_region_notif (
           app_rgn_size
           );
   if (err != 0) {
-    hyp_log (HYP_LOG_ERROR, "Failed syscall to XPU protect app_region");
+    HYP_LOGN (HYP_LOG_ERROR, "Failed syscall to XPU protect app_region");
   }
 
   return err;
@@ -432,6 +436,7 @@ smc_is_svc_avail (
   }
 
   rsp->data[0] = 1;
+
   return 0;
 }
 
@@ -506,7 +511,7 @@ loadIndirectParam (
 
     errno = isHypMemory (mapped_addr, mapped_size, &isHypMem);
     if ((errno != E_SUCCESS) || (isHypMem == TRUE)) {
-      hyp_log (
+      HYP_LOGN (
         HYP_LOG_ERROR,
         "HLOS has attempted to pass Hypervisor memory as an indirect pointer - EC: %d isHypMem: %d",
         errno,
@@ -524,7 +529,7 @@ loadIndirectParam (
 
     errno = VMMap (AC_VM_HYP, &vm_map_attr);
     if (errno != E_SUCCESS) {
-      hyp_log (HYP_LOG_FATAL, "Failed to map indirect parameters");
+      HYP_LOGN (HYP_LOG_FATAL, "Failed to map indirect parameters");
     }
 
     if (ctx_p->func_id & SMC_64) {
@@ -784,7 +789,7 @@ hyp_smc_arm_calls (
       ret = 0;
       break;
     default:
-      hyp_log (HYP_LOG_ERROR, "ARM SMC 0x%x not in hyp", smc_id);
+      HYP_LOGN (HYP_LOG_ERROR, "ARM SMC 0x%x not in hyp", smc_id);
     // fall through
     case SMCCC_ARCH_WORKAROUND_2_ID:
     {
@@ -997,7 +1002,7 @@ hyp_smc_handler (
   }
 
   if ((caller_mode != 1) && (caller_mode != 2)) {
-    hyp_log (HYP_LOG_FATAL, "SMC caller_mode unknowon\n");
+    HYP_LOGN (HYP_LOG_FATAL, "SMC caller_mode unknowon\n");
   }
 
   in = &ctx_p->in;
@@ -1056,7 +1061,7 @@ hyp_smc_handler (
 
   tracker = hyp_msg_tracker_create (smc_id, (hyp_syscall_entry_t *)sc_entry);
   if (tracker == NULL) {
-    hyp_log (HYP_LOG_FATAL, "Failed to create msg_tracker ");
+    HYP_LOGN (HYP_LOG_FATAL, "Failed to create msg_tracker ");
   }
 
   if ((hyp_msg_tracker_get_routing (tracker) == MSG_ROUTE_TO_TZ) || (sc_entry == NULL)) {

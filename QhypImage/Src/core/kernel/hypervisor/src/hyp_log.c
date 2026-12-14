@@ -5,6 +5,8 @@
   the _doprnt formatter, the SMC trace log, and the lower-EL abort report
   that also stores the faulting context in the SDI crash dump.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -38,9 +40,6 @@ hyp_populate_context_dump_in_diag (
 #define HYP_DIAG_LOG_IMEM_SIZE  0x146BFB34u /* IMEM: DIAG log size */
 #define HYP_DIAG_LOG_IMEM_LEN   0x2000u
 
-#define HYP_LOG_INFO   3u
-#define HYP_LOG_ERROR  4u
-
 #define SPSR_MODE_MASK     0x1Fu
 #define SPSR_MODE_AARCH32  0x10u
 
@@ -62,12 +61,12 @@ hyp_populate_context_dump_in_diag (
 //
 // SDI (system debug image) dump table, published in IMEM.
 //
-#define SDI_IMEM_BASE              0x146BF000u
-#define SDI_IMEM_DUMP_TABLE_ADDR   0x146BF010u
-#define SDI_MAP_SIZE               0x1000u
-#define SDI_APPS_TABLE_ENTRY       0
-#define SDI_DUMP_DATA_VERSION      0x13u
-#define SDI_DUMP_DATA_MAGIC        0x42445953u /* "SYDB" */
+#define SDI_IMEM_BASE             0x146BF000u
+#define SDI_IMEM_DUMP_TABLE_ADDR  0x146BF010u
+#define SDI_MAP_SIZE              0x1000u
+#define SDI_APPS_TABLE_ENTRY      0
+#define SDI_DUMP_DATA_VERSION     0x13u
+#define SDI_DUMP_DATA_MAGIC       0x42445953u  /* "SYDB" */
 
 //
 // Data
@@ -259,6 +258,7 @@ _doprnt (
     } else if (c == '*') {
       length = (int)va_arg (*argp, int64);
       c      = *++fmt;
+
       if (length < 0) {
         ladjust = !ladjust;
         length  = -length;
@@ -269,6 +269,7 @@ _doprnt (
       c = *++fmt;
       if ((c >= '0') && (c <= '9')) {
         prec = 0;
+
         while ((c >= '0') && (c <= '9')) {
           prec = 10 * prec + (c - '0');
           c    = *++fmt;
@@ -304,6 +305,7 @@ _doprnt (
         }
 
         any = FALSE;
+
         while ((i = (uint8)*p++) != '\0') {
           if ((uint8)*p <= 32) {
             //
@@ -317,6 +319,7 @@ _doprnt (
             }
 
             j = (uint8)*p++;
+
             for ( ; (uint8)(c = *p) > 32; p++) {
               putc (c, putc_arg);
             }
@@ -368,11 +371,13 @@ _doprnt (
         if ((length > 0) && !ladjust) {
           n  = 0;
           p2 = p;
+
           for ( ; *p != '\0' && n < prec; p++) {
             n++;
           }
 
           p = p2;
+
           while (n < length) {
             putc (' ', putc_arg);
             n++;
@@ -380,6 +385,7 @@ _doprnt (
         }
 
         n = 0;
+
         while (*p != '\0') {
           if (n >= prec) {
             break;
@@ -482,6 +488,7 @@ print_num:
           } while (u != 0);
 
           length -= (int)(&buf[sizeof (buf) - 1] - p);
+
           if (sign_char) {
             length--;
           }
@@ -634,14 +641,14 @@ hyp_trigger_sec_wdog_bite (
   void
   )
 {
-  hyp_log (HYP_LOG_INFO, "Making SMC call with ID: TZ_SECURE_WDOG_TRIGGER_ID to ensure the fault is handled");
+  HYP_LOGN (HYP_LOG_ERROR, "Making SMC call with ID: TZ_SECURE_WDOG_TRIGGER_ID to ensure the fault is handled");
   hyp_make_smc (TZ_SECURE_WDOG_TRIGGER_ID, TZ_SECURE_WDOG_TRIGGER_PARAM, 0x7FFFFFFFu, 1u, 1u, 0);
 }
 
 /**
   Logs a timestamped message to the DIAG log.
 
-  HYP_LOG_ERROR is fatal: the secure watchdog is triggered and the CPU
+  HYP_LOG_FATAL is fatal: the secure watchdog is triggered and the CPU
   hangs.
 
   Original: 0x85715010
@@ -661,12 +668,15 @@ hyp_log (
 
   __dsb (0xFu);
 
-  if (pri == HYP_LOG_ERROR) {
+  if (pri == HYP_LOG_FATAL) {
     hyp_trigger_sec_wdog_bite ();
+
     while (1) {
     }
   }
 }
+
+#if !QHYP_SDM855
 
 /**
   Appends formatted text plus a space to the current DIAG log line.
@@ -705,8 +715,11 @@ hyp_log_append (
   __dsb (0xFu);
 }
 
+#endif
+
 /**
-  Writes one log line: "<cpu> <seconds>.<microseconds> <message>\r\n".
+  Writes one log line: "<cpu> <seconds>.<microseconds> <message>\r\n"
+  (on SDM855 "<message>\r\n", with no prefix).
 
   Runs with interrupts masked and the log lock held.
 
@@ -720,21 +733,25 @@ hyp_put_log_into_buffer (
 {
   if ((hyp_logging_initialized == TRUE) && (fmt != NULL) && (g_pHyp_log != NULL)) {
     uint64  mask;
+ #if !QHYP_SDM855
     uint64  time;
     uint64  time_in_sec;
     uint32  curr_cpu;
     uint64  time_in_us;
+ #endif
 
     mask = hyp_int_disable_all ();
 
     hyp_mutex_lock ((uint32 *)&log_lock.lock);
 
+ #if !QHYP_SDM855
     time        = hyp_get_uptime_usecs ();
     time_in_sec = time / 1000000;
     time_in_us  = time % 1000000;
     curr_cpu    = (uint32)hyp_current_cpu ();
 
     hyp_log_append ("%d % 7lu.%06lu", curr_cpu, time_in_sec, time_in_us);
+ #endif
     hyp_vprintf (fmt, pList);
     char_out ('\r');
     char_out ('\n');
@@ -755,7 +772,7 @@ Hypx_log_fatal_wrapper (
   void
   )
 {
-  hyp_log (HYP_LOG_ERROR, "Error Fatal Triggered by Hypx Module!");
+  HYP_LOGN (HYP_LOG_FATAL, "Error Fatal Triggered by Hypx Module!");
 }
 
 /**
@@ -813,10 +830,10 @@ hyp_log_init (
   HYP_DIAG_LOG->magic_num = HYP_DIAG_LOG_MAGIC;
   HYP_DIAG_LOG->cpu_count = HYP_DIAG_LOG_CPUS;
 
-  hyp_log (HYP_LOG_INFO, "HYP Timestamp Log Init: %lu", hyp_get_uptime_usecs ());
-  hyp_log (HYP_LOG_INFO, "HYP Version Info: %s", QC_IMAGE_VERSION_STRING_AUTO_UPDATED);
-  hyp_log (HYP_LOG_INFO, "HYP Version Info: %s", IMAGE_VARIANT_STRING_AUTO_UPDATED);
-  hyp_log (HYP_LOG_INFO, "OEM Version Info: %s", OEM_IMAGE_VERSION_STRING_AUTO_UPDATED);
+  HYP_LOGN (HYP_LOG_ERROR, "HYP Timestamp Log Init: %lu", hyp_get_uptime_usecs ());
+  HYP_LOGN (HYP_LOG_ERROR, "HYP Version Info: %s", QC_IMAGE_VERSION_STRING_AUTO_UPDATED);
+  HYP_LOGN (HYP_LOG_ERROR, "HYP Version Info: %s", IMAGE_VARIANT_STRING_AUTO_UPDATED);
+  HYP_LOGN (HYP_LOG_ERROR, "OEM Version Info: %s", OEM_IMAGE_VERSION_STRING_AUTO_UPDATED);
 }
 
 /**
@@ -829,7 +846,7 @@ hyp_milestone (
   uint64  code
   )
 {
-  hyp_log (5u, "(%u)", code);
+  HYP_LOGN (HYP_LOG_DEBUG, "(%u)", code);
 }
 
 /**
@@ -923,48 +940,48 @@ hyp_log_exception (
       fmt = "EL2 with SP_EL0 irq.";
       goto LogFormat;
     case 0xAuLL:
-      hyp_log (HYP_LOG_INFO, "EL2 with SP_EL0 fiq.");
+      HYP_LOGN (HYP_LOG_ERROR, "EL2 with SP_EL0 fiq.");
       return;
     case 0xBuLL:
-      hyp_log (HYP_LOG_INFO, "EL2 with SP_EL0 error.");
+      HYP_LOGN (HYP_LOG_ERROR, "EL2 with SP_EL0 error.");
       return;
     case 0xCuLL:
-      hyp_log (HYP_LOG_INFO, "EL2 with SP_EL2 sync.");
+      HYP_LOGN (HYP_LOG_ERROR, "EL2 with SP_EL2 sync.");
       return;
     case 0xDuLL:
-      hyp_log (HYP_LOG_INFO, "EL2 with SP_EL2 irq.");
+      HYP_LOGN (HYP_LOG_ERROR, "EL2 with SP_EL2 irq.");
       return;
     case 0xEuLL:
-      hyp_log (HYP_LOG_INFO, "EL2 with SP_EL2 fiq.");
+      HYP_LOGN (HYP_LOG_ERROR, "EL2 with SP_EL2 fiq.");
       return;
     case 0xFuLL:
       fmt = "EL2 with SP_EL2 error (%u)";
 LogFormat:
-      hyp_log (HYP_LOG_INFO, fmt);
+      HYP_LOGN (HYP_LOG_ERROR, fmt);
       break;
     case 0x10uLL:
-      hyp_log (HYP_LOG_INFO, "LoA64 sync.");
+      HYP_LOGN (HYP_LOG_ERROR, "LoA64 sync.");
       break;
     case 0x11uLL:
-      hyp_log (HYP_LOG_INFO, "LoA64 irq.");
+      HYP_LOGN (HYP_LOG_ERROR, "LoA64 irq.");
       break;
     case 0x12uLL:
-      hyp_log (HYP_LOG_INFO, "LoA64 fiq.");
+      HYP_LOGN (HYP_LOG_ERROR, "LoA64 fiq.");
       break;
     case 0x13uLL:
-      hyp_log (HYP_LOG_INFO, "LoA64 error.");
+      HYP_LOGN (HYP_LOG_ERROR, "LoA64 error.");
       break;
     case 0x15uLL:
-      hyp_log (HYP_LOG_INFO, "LoA32 irq.");
+      HYP_LOGN (HYP_LOG_ERROR, "LoA32 irq.");
       break;
     case 0x16uLL:
-      hyp_log (HYP_LOG_INFO, "LoA32 fiq.");
+      HYP_LOGN (HYP_LOG_ERROR, "LoA32 fiq.");
       break;
     case 0x17uLL:
-      hyp_log (HYP_LOG_INFO, "LoA32 error.");
+      HYP_LOGN (HYP_LOG_ERROR, "LoA32 error.");
       break;
     default:
-      hyp_log (HYP_LOG_INFO, "Non-defined exception code (%u)", ex);
+      HYP_LOGN (HYP_LOG_ERROR, "Non-defined exception code (%u)", ex);
       break;
   }
 }
@@ -1094,7 +1111,8 @@ get_ipa_perm_abort (
     }
   }
 
-  hyp_log (HYP_LOG_INFO, "Unable to retrieve correct IPA through ATOS operation");
+  HYP_LOGN (HYP_LOG_ERROR, "Unable to retrieve correct IPA through ATOS operation");
+
   return 4095;
 }
 
@@ -1113,25 +1131,25 @@ hyp_log_lel_s (
   sdi_cpu64_ctxt_regs_type  *regs_p
   )
 {
-  uint64           dump_entry_id;
-  uint64           max_table_entries_cnt;
-  IxErrnoType      ret;
-  uint64           abort_type;
-  uint64           exception_el;
-  uint64           faulting_ipa = 0; /* stock: stale register when exception_el >= 2, never read */
-  uint64           par;
-  sdi_cpu_ctx_type *cpuctx;
-  uint64           *addr_p;
-  dump_table_type  *table_p;
-  dump_data_type   *data_p;
+  uint64            dump_entry_id;
+  uint64            max_table_entries_cnt;
+  IxErrnoType       ret;
+  uint64            abort_type;
+  uint64            exception_el;
+  uint64            faulting_ipa = 0; /* stock: stale register when exception_el >= 2, never read */
+  uint64            par;
+  sdi_cpu_ctx_type  *cpuctx;
+  uint64            *addr_p;
+  dump_table_type   *table_p;
+  dump_data_type    *data_p;
 
   if (cpu_id >= HYP_DIAG_LOG_CPUS) {
-    hyp_log (HYP_LOG_INFO, "Core(%d)Context DUMP Error\n", cpu_id);
+    HYP_LOGN (HYP_LOG_ERROR, "Core(%d)Context DUMP Error\n", cpu_id);
     return;
   }
 
   if (hyp_reg_dump[cpu_id] != NULL) {
-    hyp_log (HYP_LOG_ERROR, "Core(%d), Abort Nesting happend.", cpu_id);
+    HYP_LOGN (HYP_LOG_FATAL, "Core(%d), Abort Nesting happend.", cpu_id);
   }
 
   hyp_reg_dump[cpu_id] = regs_p;
@@ -1158,8 +1176,8 @@ hyp_log_lel_s (
       case 0x3: /* permission */
       case 0x5: /* synchronous external abort on table walk */
       case 0x7: /* synchronous parity/ECC error on table walk */
-        hyp_log (
-          HYP_LOG_INFO,
+        HYP_LOGN (
+          HYP_LOG_ERROR,
           "Core:%d, %s abort from EL%d, %s %s",
           cpu_id,
           abort_type ? "Instruction" : "Data",
@@ -1173,8 +1191,8 @@ hyp_log_lel_s (
       case 0x6:
       case 0x8:
       case 0xA:
-        hyp_log (
-          HYP_LOG_INFO,
+        HYP_LOGN (
+          HYP_LOG_ERROR,
           "Core:%d, %s abort from EL%d, %s",
           cpu_id,
           abort_type ? "Instruction" : "Data",
@@ -1184,12 +1202,12 @@ hyp_log_lel_s (
         break;
 
       default:
-        hyp_log (HYP_LOG_INFO, "Core:%d, %s abort from EL%d", cpu_id, abort_type ? "Instruction" : "Data", exception_el);
+        HYP_LOGN (HYP_LOG_ERROR, "Core:%d, %s abort from EL%d", cpu_id, abort_type ? "Instruction" : "Data", exception_el);
         break;
     }
 
     if (abort_type == ABORT_TYPE_DATA) {
-      hyp_log (HYP_LOG_INFO, " %s operation", (regs_p->esr_el2 & ESR_ISS_WNR) ? "Write" : "Read");
+      HYP_LOGN (HYP_LOG_ERROR, " %s operation", (regs_p->esr_el2 & ESR_ISS_WNR) ? "Write" : "Read");
     }
 
     //
@@ -1203,7 +1221,7 @@ hyp_log_lel_s (
     }
 
     hyp_log (
-      HYP_LOG_INFO,
+      HYP_LOG_ERROR,
       " Faulting Address: 0x%X\n"
       " Address of Last Instruction Executed: 0x%X at EL%d\n"
       " System Registers:\n"
@@ -1223,7 +1241,7 @@ hyp_log_lel_s (
       );
   } else {
     hyp_log (
-      HYP_LOG_INFO,
+      HYP_LOG_ERROR,
       "Irregular Exception from EL%d on Core%d:\n"
       "Please Refer to ARMv8 Documentation on ESR_EL2 for more specifics\n"
       "System Registers:\n"
@@ -1261,6 +1279,7 @@ hyp_log_lel_s (
     table_p = (dump_table_type *)(uintptr_t)table_p->entries[SDI_APPS_TABLE_ENTRY].addr;
 
     max_table_entries_cnt = table_p->num_entries;
+
     if (hyp_log_map_sdi ((uint64)(uintptr_t)table_p, SDI_MAP_SIZE) != E_SUCCESS) {
       hyp_populate_context_dump_in_diag (cpu_id, regs_p);
     }
@@ -1298,6 +1317,7 @@ hyp_log_lel_s (
       memscpy (&cpuctx->cpu_regs, SDI_MAP_SIZE - sizeof (cpuctx->status), regs_p, sizeof (sdi_cpu64_ctxt_regs_type));
 
       hyp_trigger_sec_wdog_bite ();
+
       return;
     }
   }
@@ -1306,16 +1326,21 @@ hyp_log_lel_s (
   hyp_trigger_sec_wdog_bite ();
 }
 
-// Original: 0x85715b30
+/**
+  Write the general purpose and system registers of a CPU context to the
+  DIAG log.
+
+  Original: 0x85715b30
+**/
 void
 hyp_populate_context_dump_in_diag (
   uint64                    cpu_id,
   sdi_cpu64_ctxt_regs_type  *regs_p
   )
 {
-  hyp_log (HYP_LOG_INFO, "Core(%d) context dump:", cpu_id);
-  hyp_log (
-    3u,
+  HYP_LOGN (HYP_LOG_ERROR, "Core(%d) context dump:", cpu_id);
+  HYP_LOGN (
+    HYP_LOG_ERROR,
     "x 0(%8X) x 1(%8X) x 2(%8X) x 3(%8X) x 4(%8X)",
     regs_p->x0,
     regs_p->x1,
@@ -1323,8 +1348,8 @@ hyp_populate_context_dump_in_diag (
     regs_p->x3,
     regs_p->x4
     );
-  hyp_log (
-    3u,
+  HYP_LOGN (
+    HYP_LOG_ERROR,
     "x 5(%8X) x 6(%8X) x 7(%8X) x 8(%8X) x 9(%8X)",
     regs_p->x5,
     regs_p->x6,
@@ -1332,8 +1357,8 @@ hyp_populate_context_dump_in_diag (
     regs_p->x8,
     regs_p->x9
     );
-  hyp_log (
-    3u,
+  HYP_LOGN (
+    HYP_LOG_ERROR,
     "x10(%8X) x11(%8X) x12(%8X) x13(%8X) x14(%8X)",
     regs_p->x10,
     regs_p->x11,
@@ -1341,9 +1366,9 @@ hyp_populate_context_dump_in_diag (
     regs_p->x13,
     regs_p->x14
     );
-  hyp_log (HYP_LOG_INFO, "x15(%8X) x16(%8X) x17(%8X) x18(%8X) x19(%8X)", regs_p->x15, regs_p->x16, regs_p->x17, regs_p->x18, regs_p->x19);
-  hyp_log (
-    3u,
+  HYP_LOGN (HYP_LOG_ERROR, "x15(%8X) x16(%8X) x17(%8X) x18(%8X) x19(%8X)", regs_p->x15, regs_p->x16, regs_p->x17, regs_p->x18, regs_p->x19);
+  HYP_LOGN (
+    HYP_LOG_ERROR,
     "x20(%8X) x21(%8X) x22(%8X) x23(%8X) x24(%8X)",
     regs_p->x20,
     regs_p->x21,
@@ -1351,8 +1376,8 @@ hyp_populate_context_dump_in_diag (
     regs_p->x23,
     regs_p->x24
     );
-  hyp_log (
-    3u,
+  HYP_LOGN (
+    HYP_LOG_ERROR,
     "x25(%8X) x26(%8X) x27(%8X) x28(%8X) x29(%8X)",
     regs_p->x25,
     regs_p->x26,
@@ -1360,18 +1385,18 @@ hyp_populate_context_dump_in_diag (
     regs_p->x28,
     regs_p->x29
     );
-  hyp_log (HYP_LOG_INFO, "x30(%8X)", regs_p->x30);
-  hyp_log (HYP_LOG_INFO, "ELR_EL1(%8X) SP_EL1(%8X) SPSR_EL1(%8X)", regs_p->elr_el1, regs_p->sp_el1, regs_p->spsr_el1);
-  hyp_log (
-    3u,
+  HYP_LOGN (HYP_LOG_ERROR, "x30(%8X)", regs_p->x30);
+  HYP_LOGN (HYP_LOG_ERROR, "ELR_EL1(%8X) SP_EL1(%8X) SPSR_EL1(%8X)", regs_p->elr_el1, regs_p->sp_el1, regs_p->spsr_el1);
+  HYP_LOGN (
+    HYP_LOG_ERROR,
     "ELR_EL2(%8X) SP_EL2(%8X) SPSR_EL2(%8X) ESR_EL2(%8X) ",
     regs_p->elr_el2,
     regs_p->sp_el2,
     regs_p->spsr_el2,
     regs_p->esr_el2
     );
-  hyp_log (HYP_LOG_INFO, "FAR_EL2(%8X) HPFAR_EL2(%8X) HCR_EL2(%8X)", regs_p->far_el2, regs_p->hpfar_el2, regs_p->hcr_el2);
-  hyp_log (HYP_LOG_ERROR, "SDI dump table not ready.");
+  HYP_LOGN (HYP_LOG_ERROR, "FAR_EL2(%8X) HPFAR_EL2(%8X) HCR_EL2(%8X)", regs_p->far_el2, regs_p->hpfar_el2, regs_p->hcr_el2);
+  HYP_LOGN (HYP_LOG_FATAL, "SDI dump table not ready.");
 }
 
 /**
@@ -1415,6 +1440,7 @@ hyp_smc_log_getindex (
 
   hyp_mutex_lock ((uint32 *)&hyp_smc_log_lock.lock);
   index = hyp_smc_log_idx;
+
   if (hyp_smc_log_idx + 1 <= 0xFF) {
     next = hyp_smc_log_idx + 1;
   } else {
@@ -1423,6 +1449,7 @@ hyp_smc_log_getindex (
 
   hyp_smc_log_idx = next;
   hyp_mutex_unlock ((uint32 *)&hyp_smc_log_lock.lock);
+
   return index;
 }
 
@@ -1490,6 +1517,7 @@ hyp_smc_copy_regs (
   entry->x5     = param3;
   entry->x6     = session_id;
   entry->x7     = hyp_client_id;
+
   if (caller_mode == 1) {
     x9           = ctx_p->smc32_callee_saved.x9;
     entry32      = &hyp_smc_log[idx];
@@ -1563,6 +1591,7 @@ hyp_smc_copy_all_regs (
   dst->counter_high = *counter_high;
   cpu               = hyp_current_cpu ();
   dst->cpuid        = cpu;
+
   return index;
 }
 
@@ -1581,6 +1610,7 @@ hyp_smc_log_entry (
   hyp_smc_log_enum_t  status;
 
   idx = hyp_smc_copy_all_regs (log_p);
+
   if (caller_mode == 1) {
     status = E_HYP_SMCLOG_32ENT;
   } else {
@@ -1605,6 +1635,7 @@ hyp_smc_log_exit (
   hyp_smc_log_enum_t  status;
 
   idx = hyp_smc_copy_all_regs (log_p);
+
   if (caller_mode == 1) {
     status = E_HYP_SMCLOG_32RTN;
   } else {

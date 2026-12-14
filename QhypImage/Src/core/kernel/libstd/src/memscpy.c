@@ -1,6 +1,8 @@
 /** @file
   QHYP port of core/kernel/libstd/src/memscpy.c (SC8180X hyp.elf, TZ.XF.5.7).
 
+  Size-bounded memcpy: copies at most the smaller of the two sizes.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -10,7 +12,13 @@
 // Code
 //
 
-// Original: 0x85726e64
+/**
+  Copy at most dst_size bytes.
+
+  @return The number of bytes copied.
+
+  Original: 0x85726e64
+**/
 size_t
 memscpy (
   void        *dst,
@@ -27,6 +35,7 @@ memscpy (
     n = dst_size;
   }
 
-  memcpy ((int64)dst, (int64)src, n);
+  memcpy (dst, src, n);
+
   return n;
 }

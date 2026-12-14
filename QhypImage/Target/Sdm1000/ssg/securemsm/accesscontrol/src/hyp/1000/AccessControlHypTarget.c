@@ -1,12 +1,13 @@
 /** @file
   QHYP port of ssg/securemsm/accesscontrol/src/hyp/1000/AccessControlHypTarget.c (SC8180X hyp.elf, TZ.XF.5.7).
 
+  Access control target layer: per-VM SMMU aperture groups and mappings (V1,
+  V2, automotive and debug), aperture updates and CPZ VM remapping.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Qhyp/QhypInternal.h>
-
-#define HYP_LOG_ERROR  3u
 
 //
 // TCSR_SOC_HW_VERSION: platform (family) [31:28], chip id [27:16], major

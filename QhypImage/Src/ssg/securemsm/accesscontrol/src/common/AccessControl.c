@@ -5,6 +5,8 @@
   memory info lists (one node per range with its sharing/read/write VM
   masks) kept by the AC components.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -12,6 +14,12 @@
 
 #define AC_PERM_W  0x2
 #define AC_PERM_R  0x4
+
+//
+// ACFatalError code for a range to remove that overflows (not an
+// AC_ERROR_CODE value).
+//
+#define AC_ERR_REMOVE_RANGE_OVERFLOW  ((AC_ERROR_CODE)0x1001CA)
 
 //
 // Code
@@ -73,6 +81,7 @@ ACConvertVmlistToMask (
   uint32  i;
 
   uVmMask = 0;
+
   for (i = 0; i < uNumSourceVm; i++) {
     uVmMask |= 1ULL << pSourceVmList[i];
   }
@@ -95,6 +104,7 @@ ACConvertVmlistToReadMask (
   uint32  i;
 
   uVmReadMask = 0;
+
   for (i = 0; i < VMlistcnt; i++) {
     if (pVMList[i].dstVMperm & AC_PERM_R) {
       uVmReadMask |= 1ULL << pVMList[i].dstVM;
@@ -119,6 +129,7 @@ ACConvertVmlistToWriteMask (
   uint32  i;
 
   uVmWriteMask = 0;
+
   for (i = 0; i < VMlistcnt; i++) {
     if (pVMList[i].dstVMperm & AC_PERM_W) {
       uVmWriteMask |= 1ULL << pVMList[i].dstVM;
@@ -143,6 +154,7 @@ ACValidateParams (
   uint32  ret;
 
   ret = AC_SUCCESS;
+
   if ((uStart + uSize) < uStart) {
     ret = AC_ERR_IPA_OVERFLOW;
   } else if (eVm > AC_VM_LAST) {
@@ -238,17 +250,20 @@ ACCheckMemoryInMemoryList (
 
     if (uAddress < (pNode->uMemoryStart + pNode->uSize)) {
       pNewNode = (ACMemoryInfoType *)ACAllocateMemory (sizeof (ACMemoryInfoType));
+
       if (pTail != NULL) {
         pTail->pNext = pNewNode;
+
         if (pNewNode == NULL) {
           //
           // Not inlined here in stock: a real call.
           //
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wignored-attributes"
+          #pragma clang diagnostic push
+          #pragma clang diagnostic ignored "-Wignored-attributes"
           [[clang::noinline]] ACFreeMemoryList (pRetList);
-#pragma clang diagnostic pop
+          #pragma clang diagnostic pop
           ACFatalError (AC_ERR_MALLOC_FAILED);
+
           return NULL;
         }
       } else if (pNewNode == NULL) {
@@ -276,6 +291,7 @@ ACCheckMemoryInMemoryList (
       if ((uAddress + uSize) <= (pNode->uMemoryStart + pNode->uSize)) {
         *pRetVal        = AC_COMPLETE;
         pNewNode->pNext = NULL;
+
         return pRetList;
       }
 
@@ -314,6 +330,14 @@ ACRemoveAndModifyPartialNode (
   )
 {
   ACMemoryInfoType  *pNewNode;
+
+  //
+  // As in stock, an overflowing range is only reported. SDM855 does not
+  // check it.
+  //
+  if (uStartAddr > ~(uint64)uSize) {
+    ACFatalError (AC_ERR_REMOVE_RANGE_OVERFLOW);
+  }
 
   pNewNode = (ACMemoryInfoType *)ACAllocateMemory (sizeof (ACMemoryInfoType));
   if (pNewNode == NULL) {
@@ -400,6 +424,7 @@ ACRemoveMemoryFromMemoryList (
   uint64            uRemaining;
 
   pPrev = NULL;
+
   for (pNode = *pMemoryListHead; pNode != NULL; pNode = pNode->pNext) {
     if ((pNode->uMemoryStart <= uStartAddr) && ((pNode->uMemoryStart + pNode->uSize) > uStartAddr)) {
       break;

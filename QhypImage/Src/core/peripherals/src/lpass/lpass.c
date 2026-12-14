@@ -12,7 +12,6 @@
 //
 // Local definitions
 //
-#define HYP_LOG_INFO  3u
 
 /* Segment flags: bits [23:21] give the segment access type, 1 = DMA */
 #define PIL_SEG_ACCESS_TYPE_MASK  0xE00000u
@@ -42,14 +41,14 @@ lpass_bring_up (
   addr = ef->entry + PILSubsys_getMemOffset (subsys);
 
   if (!Clock_SetupProcessor (CLOCK_PROCESSOR_LPASS)) {
-    hyp_log (HYP_LOG_INFO, "%s ClockSetup failed", "lpass_bring_up");
+    HYP_LOGN (HYP_LOG_ERROR, "%s ClockSetup failed", "lpass_bring_up");
     return 1;
   }
 
   lpass_program_boot_addr (addr);
 
   if (!Clock_EnableProcessor (CLOCK_PROCESSOR_LPASS)) {
-    hyp_log (HYP_LOG_INFO, "%s ClockEnable failed", "lpass_bring_up");
+    HYP_LOGN (HYP_LOG_ERROR, "%s ClockEnable failed", "lpass_bring_up");
     return 1;
   }
 
@@ -65,7 +64,7 @@ lpass_tear_down (
   )
 {
   if (!Clock_ResetProcessor (CLOCK_PROCESSOR_LPASS)) {
-    hyp_log (HYP_LOG_INFO, "%s ClockReset failed", "lpass_tear_down");
+    HYP_LOGN (HYP_LOG_ERROR, "%s ClockReset failed", "lpass_tear_down");
     return 1;
   }
 
@@ -111,6 +110,7 @@ pil_is_contiguous_elf (
       uint64_t    compare_address;
 
       ElfFile_getSegmentInfo (ef, i, &seg);
+
       if (!pil_is_valid_segment (&seg)) {
         continue;
       }
@@ -209,7 +209,7 @@ pil_lpass_mem_assign (
       ElfSegment  seg;
 
       if (ElfFile_getSegmentInfo (ef, i, &seg) != ELFFILE_SUCCESS) {
-        hyp_log (HYP_LOG_INFO, "%s Segment info failed", "pil_lpass_mem_assign");
+        HYP_LOGN (HYP_LOG_ERROR, "%s Segment info failed", "pil_lpass_mem_assign");
         return 1;
       }
 
@@ -243,14 +243,14 @@ pil_lpass_mem_assign (
           num_dest_VM = num_to_VM;
         }
 
-        if (pil_map_memory (src_VM, num_src_VM, dest_VM, num_dest_VM, seg.paddr + diff, seg.paddr + diff, seg.memsz, permissions, NULL)) {
-          hyp_log (HYP_LOG_INFO, "%s Map DMA segment failed", "pil_lpass_mem_assign");
+        if (pil_map_memory (src_VM, num_src_VM, dest_VM, num_dest_VM, seg.paddr + diff, seg.paddr + diff, seg.memsz, permissions PIL_MAP_NO_VADDR)) {
+          hyp_log (HYP_LOG_ERROR, "%s Map DMA segment failed", "pil_lpass_mem_assign");
           return 1;
         }
       } else {
-        ret = pil_map_memory (fromVM, num_from_VM, toVM, num_to_VM, seg.paddr + diff, seg.paddr + diff, seg.memsz, permissions, NULL);
+        ret = pil_map_memory (fromVM, num_from_VM, toVM, num_to_VM, seg.paddr + diff, seg.paddr + diff, seg.memsz, permissions PIL_MAP_NO_VADDR);
         if (ret) {
-          hyp_log (HYP_LOG_INFO, "%s Map segment failed", "pil_lpass_mem_assign");
+          HYP_LOGN (HYP_LOG_ERROR, "%s Map segment failed", "pil_lpass_mem_assign");
           return 1;
         }
       }
@@ -262,9 +262,9 @@ pil_lpass_mem_assign (
     start = PILSubsys_getMemStart (me);
     end   = PILSubsys_getMemEnd (me);
 
-    ret = pil_map_memory (fromVM, num_from_VM, toVM, num_to_VM, start, start, end - start, permissions, NULL);
+    ret = pil_map_memory (fromVM, num_from_VM, toVM, num_to_VM, start, start, end - start, permissions PIL_MAP_NO_VADDR);
     if (ret) {
-      hyp_log (HYP_LOG_INFO, "%s Map subsys region failed", "pil_lpass_mem_assign");
+      HYP_LOGN (HYP_LOG_ERROR, "%s Map subsys region failed", "pil_lpass_mem_assign");
       return 1;
     }
   }

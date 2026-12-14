@@ -8,21 +8,31 @@
   The HLOS buffers are validated, mapped into the hypervisor, copied into
   hypervisor-owned buffers and unmapped again before anything is parsed.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Qhyp/QhypInternal.h>
-
-#define HYP_LOG_ERROR  3u
 
 //
 // Buffer limits enforced on the HLOS lists. Stock compiles the IPA list
 // limit as "> 0x2000F": the list size is already known to be a multiple
 // of 16 there, so both bounds accept the same sizes.
 //
-#define HYP_ASSIGN_IPA_LIST_MAX_SIZE    0x20000u
-#define HYP_ASSIGN_SRC_VM_LIST_MAX_SIZE 0x17Fu
-#define HYP_ASSIGN_DST_VM_LIST_MAX_SIZE 0x47Fu
+#define HYP_ASSIGN_IPA_LIST_MAX_SIZE  0x20000u
+
+//
+// VM list limits in bytes: at most 95 (SDM855: 93) source VMs and 95
+// (SDM855: 93) destination entries.
+//
+#if QHYP_SDM855
+#define HYP_ASSIGN_SRC_VM_LIST_MAX_SIZE  0x177u
+#define HYP_ASSIGN_DST_VM_LIST_MAX_SIZE  0x467u
+#else
+#define HYP_ASSIGN_SRC_VM_LIST_MAX_SIZE  0x17Fu
+#define HYP_ASSIGN_DST_VM_LIST_MAX_SIZE  0x47Fu
+#endif
 
 //
 // Page alignment checked on every IPA range.
@@ -211,8 +221,8 @@ validate_dstVMlistBuffer (
   The destination list is optional (dstVMlistsize == 0). Each HLOS buffer
   is rejected if it overlaps hypervisor memory.
 
-  On failure every allocated copy is freed but, as in stock, the caller's
-  pointers are not cleared.
+  On failure every allocated copy is freed and the caller's pointer to it
+  cleared. SDM855 leaves the pointers set.
 
   Original: 0x857230f0
 **/
@@ -266,7 +276,7 @@ mapBuffersToHyp (
   //
   ret = isHypMemory ((uint64_t)IPAinfo, IPAinfolistsize, &isHypMem);
   if ((ret != E_SUCCESS) || (isHypMem == TRUE)) {
-    hyp_log (HYP_LOG_ERROR, "HLOS attempted to pass Hypervisor memory as IPAinfo ptr - EC: %d isHypMem: %d", ret, isHypMem);
+    HYP_LOGN (HYP_LOG_ERROR, "HLOS attempted to pass Hypervisor memory as IPAinfo ptr - EC: %d isHypMem: %d", ret, isHypMem);
     goto cleanup;
   }
 
@@ -336,14 +346,17 @@ mapBuffersToHyp (
 cleanup:
   if ((IPAinfo_hyp != NULL) && (*IPAinfo_hyp != NULL)) {
     hyp_free (*IPAinfo_hyp);
+    *IPAinfo_hyp = NULL;
   }
 
   if ((srcVMlist_hyp != NULL) && (*srcVMlist_hyp != NULL)) {
     hyp_free (*srcVMlist_hyp);
+    *srcVMlist_hyp = NULL;
   }
 
   if ((destVMlist_hyp != NULL) && (*destVMlist_hyp != NULL)) {
     hyp_free (*destVMlist_hyp);
+    *destVMlist_hyp = NULL;
   }
 
   return err;
@@ -393,10 +406,8 @@ copyBuffersToHyp (
 }
 
 /**
-  Unmap the HLOS buffers mapped by mapBuffersToHyp.
-
-  On failure the hypervisor copies are freed but, as in stock, the caller's
-  pointers are not cleared.
+  Unmap the HLOS buffers mapped by mapBuffersToHyp. The hypervisor copies
+  are left to the caller.
 
   Original: 0x8572336c
 **/
@@ -404,13 +415,10 @@ static err_ret_t
 unmapBuffersFromHyp (
   const hyp_memprot_ipa_info_t         *IPAinfo,
   uint32                               IPAinfolistsize,
-  hyp_memprot_ipa_info_t               **IPAinfo_hyp,
   const uint32                         *sourceVMlist,
   uint32                               srcVMlistsize,
-  uint32                               **srcVMlist_hyp,
   const hyp_memprot_dstVM_perm_info_t  *destVMlist,
-  uint32                               dstVMlistsize,
-  hyp_memprot_dstVM_perm_info_t        **destVMlist_hyp
+  uint32                               dstVMlistsize
   )
 {
   err_ret_t  err;
@@ -419,34 +427,22 @@ unmapBuffersFromHyp (
 
   if (VMUnmap (AC_VM_HYP, (uint64_t)IPAinfo, IPAinfolistsize) != E_SUCCESS) {
     err = hyp_smc_ac_IPAvmu_fail;
-    goto cleanup;
+    goto exit;
   }
 
   if (VMUnmap (AC_VM_HYP, (uint64_t)sourceVMlist, srcVMlistsize) != E_SUCCESS) {
-    goto cleanup;
+    goto exit;
   }
 
   if (dstVMlistsize != 0) {
     if (VMUnmap (AC_VM_HYP, (uint64_t)destVMlist, dstVMlistsize) != E_SUCCESS) {
-      goto cleanup;
+      goto exit;
     }
   }
 
-  return hyp_smc_ac_success;
+  err = hyp_smc_ac_success;
 
-cleanup:
-  if ((IPAinfo_hyp != NULL) && (*IPAinfo_hyp != NULL)) {
-    hyp_free (*IPAinfo_hyp);
-  }
-
-  if ((srcVMlist_hyp != NULL) && (*srcVMlist_hyp != NULL)) {
-    hyp_free (*srcVMlist_hyp);
-  }
-
-  if ((destVMlist_hyp != NULL) && (*destVMlist_hyp != NULL)) {
-    hyp_free (*destVMlist_hyp);
-  }
-
+exit:
   return err;
 }
 
@@ -458,9 +454,6 @@ cleanup:
   buffer errors, the same plus hyp_smc_ac_marker (0x2xxxxxxx) for errors
   on the destination list and from the map/unmap helpers, or the
   cpz_hyp_err_t / ACMapMemoryRange result.
-
-  As in stock, a map/unmap helper failure frees the hypervisor copies
-  without clearing the pointers, so they are freed again on exit.
 
   Original: 0x85722bfc
 **/
@@ -557,13 +550,10 @@ hyp_assign (
   int_err = unmapBuffersFromHyp (
               IPAinfo,
               IPAinfolistsize,
-              &IPAinfo_hyp,
               sourceVMlist,
               srcVMlistsize,
-              &srcVMlist_hyp,
               destVMlist,
-              dstVMlistsize,
-              &destVMlist_hyp
+              dstVMlistsize
               );
   if (int_err != hyp_smc_ac_success) {
     final_res = int_err + hyp_smc_ac_marker;
@@ -711,13 +701,13 @@ ACAllowAccessToSmmuProtectedRegions (
     bool32  bIsNonSecureDevice;
 
     if (ACSmmuIsDeviceNonSecure (&bIsNonSecureDevice) != AC_SUCCESS) {
-      hyp_log (HYP_LOG_ERROR, "Cannot determine device is secure or non-secure");
+      HYP_LOGN (HYP_LOG_ERROR, "Cannot determine device is secure or non-secure");
       final_res = AC_ERR_INCORRECT_DEVICE;
       goto exit;
     }
 
     if (!bIsNonSecureDevice) {
-      hyp_log (HYP_LOG_ERROR, "Cannot use this feature on secure devices");
+      HYP_LOGN (HYP_LOG_ERROR, "Cannot use this feature on secure devices");
       final_res = AC_ERR_ITS_A_SECURE_DEVICE;
       goto exit;
     }
@@ -725,7 +715,7 @@ ACAllowAccessToSmmuProtectedRegions (
     uErr = validate_IPAlistBuffer (IPAinfo, IPAinfolistsize);
     if (uErr != hyp_smc_ac_success) {
       final_res = uErr;
-      hyp_log (HYP_LOG_ERROR, "validate_IPAlist failed");
+      HYP_LOGN (HYP_LOG_ERROR, "validate_IPAlist failed");
       goto exit;
     }
 
@@ -746,7 +736,7 @@ ACAllowAccessToSmmuProtectedRegions (
 
   copyBuffersToHyp (IPAinfo, IPAinfolistsize, &IPAinfo_hyp, VMlist, VMlistsize, &srcVMlist_hyp, NULL, 0, NULL);
 
-  uErr = unmapBuffersFromHyp (IPAinfo, IPAinfolistsize, &IPAinfo_hyp, VMlist, VMlistsize, &srcVMlist_hyp, NULL, 0, NULL);
+  uErr = unmapBuffersFromHyp (IPAinfo, IPAinfolistsize, VMlist, VMlistsize, NULL, 0);
   if (uErr != hyp_smc_ac_success) {
     final_res = uErr + hyp_smc_ac_marker;
     hyp_log (HYP_LOG_ERROR, "mapAndCopyDestVMList failed");
@@ -756,7 +746,7 @@ ACAllowAccessToSmmuProtectedRegions (
   uNumVMList = VMlistsize / sizeof (uint32);
   for (i = 0; i < uNumVMList; i++) {
     if (srcVMlist_hyp[i] >= AC_VM_LAST) {
-      hyp_log (HYP_LOG_ERROR, "Invalid Source");
+      HYP_LOGN (HYP_LOG_ERROR, "Invalid Source");
       final_res = AC_ERR_INCORRECT_VM;
       goto exit;
     }
@@ -769,8 +759,10 @@ ACAllowAccessToSmmuProtectedRegions (
   //
   uNumMappings = IPAinfolistsize / sizeof (hyp_memprot_ipa_info_t);
   final_res    = 0;
+
   for (i = 0; i < uNumMappings; i++) {
     bIsWithinWhiteList = FALSE;
+
     for (j = 0; j < uDebugWhiteListCount; j++) {
       eRet = ACIsWithinRange (
                IPAinfo_hyp[i].IPAaddr,
@@ -780,7 +772,7 @@ ACAllowAccessToSmmuProtectedRegions (
                &pRetVal
                );
       if (eRet != AC_SUCCESS) {
-        hyp_log (HYP_LOG_ERROR, "ACIsWithinRange failed");
+        HYP_LOGN (HYP_LOG_ERROR, "ACIsWithinRange failed");
         final_res = AC_ERR_API_FAILED;
         break;
       }
@@ -800,7 +792,7 @@ ACAllowAccessToSmmuProtectedRegions (
   }
 
   if (!bIsWithinWhiteList) {
-    hyp_log (HYP_LOG_ERROR, "Not Allowed to open up the given ranges");
+    HYP_LOGN (HYP_LOG_ERROR, "Not Allowed to open up the given ranges");
     final_res = AC_ERR_NOT_IN_WHITELIST;
     goto exit;
   }
@@ -813,8 +805,10 @@ ACAllowAccessToSmmuProtectedRegions (
   // type other than 0, 1 or 2 (ACIsDeviceMemoryRange only reports those).
   //
   eRet = AC_SUCCESS;
+
   for (i = 0; i < uNumVMList; i++) {
     eVm = srcVMlist_hyp[i];
+
     for (j = 0; j < uNumMappings; j++) {
       mapattr.size       = IPAinfo_hyp[j].IPAsize;
       mapattr.inputAddr  = IPAinfo_hyp[j].IPAaddr;
@@ -841,6 +835,7 @@ ACAllowAccessToSmmuProtectedRegions (
   }
 
   final_res = eRet;
+
   if (eRet == AC_SUCCESS) {
     uSmcRet = SMC_SUCCESS;
   }

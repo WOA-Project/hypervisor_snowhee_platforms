@@ -10,8 +10,6 @@
 
 #include "smem_internal.h"
 
-#define HYP_LOG_FATAL  4u
-
 #define SMEM_TOC_SIZE  0x1000u
 
 //
@@ -59,7 +57,7 @@ smem_ac_add64 (
   )
 {
   if (a > ~b) {
-    hyp_log (
+    HYP_LOGN (
       HYP_LOG_FATAL,
       "Integer overflow while doing addition(0x%08X%08X, 0x%08X%08X).",
       (uint32)(a >> 32),
@@ -106,6 +104,7 @@ smem_ac_perms_set (
     }
 
     permissions = ((hosts_perm[host] & SMEM_PERM_READ) != 0) ? AC_PERM_R : 0;
+
     if ((hosts_perm[host] & SMEM_PERM_WRITE) != 0) {
       permissions |= AC_PERM_W;
     }
@@ -126,7 +125,7 @@ smem_ac_perms_set (
 
     err_code = ACMapMemoryRangeExt (dest_list, num_dests, &src_list, 1, &map_info, 1);
     if (err_code != 0) {
-      hyp_log (HYP_LOG_FATAL, "HYP Permissions assign failed with err=%d", err_code);
+      HYP_LOGN (HYP_LOG_FATAL, "HYP Permissions assign failed with err=%d", err_code);
     }
   }
 }
@@ -258,7 +257,7 @@ smem_init_partitions (
     vm_map_attr.shareAttr  = VM_SHARE_INNER;
 
     if (VMMap (AC_VM_HYP, &vm_map_attr) != E_SUCCESS) {
-      hyp_log (HYP_LOG_FATAL, "Hypervisor could not map TOC, smem_size=%d.", smem_size);
+      HYP_LOGN (HYP_LOG_FATAL, "Hypervisor could not map TOC, smem_size=%d.", smem_size);
       return;
     }
   }

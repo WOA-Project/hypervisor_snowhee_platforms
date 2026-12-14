@@ -4,6 +4,8 @@
   Hypervisor glue for the SMMU driver: mutexes, clocks and config-table
   lookups.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -12,8 +14,12 @@
 //
 // Local definitions
 //
+#if QHYP_SDM855
+#define SMMU_MAX_CTX_BANKS  80
+#else
 #define SMMU_MAX_CTX_BANKS  128
-#define SMMU_MAX_VMIDS      48
+#endif
+#define SMMU_MAX_VMIDS  AC_VM_LAST
 
 #define SMMU_SID_TYPE_BYPASS  0xFFFFFFFFu
 
@@ -36,13 +42,13 @@ static hyp_mutex_t  smmu_hwio_mutex[2];
 static hyp_mutex_t  smmu_vbuffer_mutex[2];
 
 /* 0x858b1d80 HYP_ZI */
-static hyp_mutex_t  smmu_ctxt_mutex[48];
+static hyp_mutex_t  smmu_ctxt_mutex[SMMU_MAX_VMIDS];
 
 /* 0x858b3580 HYP_ZI */
-static hyp_mutex_t  smmu_tlbipa_mutex[2][128];
+static hyp_mutex_t  smmu_tlbipa_mutex[2][SMMU_MAX_CTX_BANKS];
 
 /* 0x858bb580 HYP_ZI */
-static hyp_mutex_t  smmu_tlbvmid_mutex[2][48];
+static hyp_mutex_t  smmu_tlbvmid_mutex[2][SMMU_MAX_VMIDS];
 
 /* 0x858be580 HYP_ZI */
 static hyp_mutex_t  smmu_virt_op_hist_buffer_mutex;
@@ -269,6 +275,7 @@ SMMU_ConfigStreamToContext (
 
   s2crVal.formatted.FIELD = s2crFieldInfo;
   s2crVal.formatted.SHCFG = SMMU_S2CR_SHCFG_NSH;
+
   if (bEXID == TRUE) {
     s2crVal.formatted.EXIDVALID = 1;
   }
@@ -359,6 +366,7 @@ SMMU_findUnusedS1CBConfigEntry (
     SMMUDeviceConfigEntry_t  *pDevEntry;
 
     pDevEntry = SMMU_GetDeviceConfigEntry (smmuDeviceID);
+
     for (i = 0; i < SMMU_MAX_CTX_BANKS; i++) {
       SMMUCtxBankConfigEntry_t  *pEntry = &pDevEntry->ctxBankConfigEntry[i];
 

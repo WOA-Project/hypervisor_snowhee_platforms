@@ -9,6 +9,8 @@
     - The dynamic SMC stacks (QHYP_DYN_STACK_COUNT of them, QHYP_STACK_SIZE
       each, growing down from QHYP_LOG_AREA) are allocated and freed here.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -17,7 +19,6 @@
 //
 // Local definitions
 //
-#define HYP_LOG_ERROR  4u
 
 #define HYP_MAX_CPUS  8u
 
@@ -49,13 +50,13 @@
 // TZ function ID that resumes an interrupted call, and the return value of
 // an interrupted call.
 //
-#define TZ_SMC_RESUME_ID         1
-#define TZ_SMC_INTERRUPTED       1
-#define TZ_SMC_FAST_CALL_MASK    0xFF00u  /* function numbers 0xFFxx */
-#define TZ_SMC_ID_MASK           0x3FFFFFFFu
-#define HYP_SMC_DEFAULT_AVMID    0x7FFFFFFFu
-#define HYP_SMC_PARAM_RSP        0x80000000u /* param_type: response pointer given */
-#define HYP_SMC_PARAM_COUNT_MASK 0xFu
+#define TZ_SMC_RESUME_ID          1
+#define TZ_SMC_INTERRUPTED        1
+#define TZ_SMC_FAST_CALL_MASK     0xFF00u /* function numbers 0xFFxx */
+#define TZ_SMC_ID_MASK            0x3FFFFFFFu
+#define HYP_SMC_DEFAULT_AVMID     0x7FFFFFFFu
+#define HYP_SMC_PARAM_RSP         0x80000000u/* param_type: response pointer given */
+#define HYP_SMC_PARAM_COUNT_MASK  0xFu
 
 //
 // Data
@@ -190,7 +191,7 @@ hyp_get_int_data (
   }
 
   if (i >= cur_int_session_num) {
-    hyp_log (HYP_LOG_ERROR, "Can't find sid.\n");
+    HYP_LOGN (HYP_LOG_FATAL, "Can't find sid.\n");
   }
 
   g_hyp_tzCommData.executing_id[cpu_id]  = g_hyp_tzCommData.session_list[i].smc_id;
@@ -275,7 +276,7 @@ hyp_get_dynamic_stack (
   }
 
   if (stack_id == HYP_DYNAMIC_STACK_COUNT) {
-    hyp_log (HYP_LOG_ERROR, "Failed to allocate dynamic stack for CPU %d", cpu_id);
+    HYP_LOGN (HYP_LOG_FATAL, "Failed to allocate dynamic stack for CPU %d", cpu_id);
     return sp_base;
   }
 
@@ -377,17 +378,17 @@ hyp_return_dynamic_stack (
 
   stack_id = g_hyp_tzCommData.dynamic_sp_id[cpu_id];
   if (stack_id != ind) {
-    hyp_log (HYP_LOG_ERROR, "Stack free: stack id mismatch error for cpu %x", cpu_id);
+    HYP_LOGN (HYP_LOG_FATAL, "Stack free: stack id mismatch error for cpu %x", cpu_id);
   }
 
   if (stack_id >= HYP_DYNAMIC_STACK_COUNT) {
-    hyp_log (HYP_LOG_ERROR, "Stack ID is non-existent");
+    HYP_LOGN (HYP_LOG_FATAL, "Stack ID is non-existent");
   }
 
   if (g_hyp_tzCommData.dynamic_stack_usage[stack_id] == HYP_DYNAMIC_STACK_IN_USE) {
     g_hyp_tzCommData.dynamic_stack_usage[stack_id] = 0;
   } else {
-    hyp_log (HYP_LOG_ERROR, "Attempted to release a free dynamic stack with id %d", stack_id);
+    HYP_LOGN (HYP_LOG_FATAL, "Attempted to release a free dynamic stack with id %d", stack_id);
   }
 
   g_hyp_tzCommData.dynamic_sp_id[cpu_id] = HYP_NO_DYNAMIC_STACK;
@@ -420,11 +421,11 @@ hyp_free_dynamic_stack (
 
   /* As in stock, this bound is one past the last stack. */
   if (stack_id >= HYP_DYNAMIC_STACK_COUNT + 1) {
-    hyp_log (HYP_LOG_ERROR, "Recycle stack failed for CPU %d", cpu_id);
+    HYP_LOGN (HYP_LOG_FATAL, "Recycle stack failed for CPU %d", cpu_id);
   } else if (g_hyp_tzCommData.dynamic_stack_usage[stack_id] == HYP_DYNAMIC_STACK_IN_USE) {
     g_hyp_tzCommData.dynamic_stack_usage[stack_id] = 0;
   } else {
-    hyp_log (HYP_LOG_ERROR, "Attempted to recycle a free dynamic stack with id %d", stack_id);
+    HYP_LOGN (HYP_LOG_FATAL, "Attempted to recycle a free dynamic stack with id %d", stack_id);
   }
 
   g_hyp_tzCommData.dynamic_sp_id[cpu_id] = HYP_NO_DYNAMIC_STACK;
@@ -464,6 +465,8 @@ hyp_tzComm_is_resume (
   return 0;
 }
 
+#if !QHYP_SDM855
+
 /**
   Records the EL1 stack pointer of a CPU. As in stock, an out-of-range
   cpu_id is only logged.
@@ -478,16 +481,18 @@ hyp_smc_set_el1_spinfo (
   )
 {
   if (cpu_id >= HYP_MAX_CPUS) {
-    hyp_log (HYP_LOG_ERROR, "Parameter cpu_id out of boundary.");
+    HYP_LOGN (HYP_LOG_FATAL, "Parameter cpu_id out of boundary.");
   }
 
   g_hyp_el1_spInfo.percore_sp_stg[cpu_id] = sp_percore;
 }
 
+#endif
+
 /**
   Records a CPU's SMC context, percore stack and interrupt return handler.
-  As in stock, an out-of-range cpu_id is only logged (twice, the second
-  time by hyp_smc_set_el1_spinfo).
+  As in stock, an out-of-range cpu_id is only logged (on SDM1000 twice, the
+  second time by hyp_smc_set_el1_spinfo).
 
   Original: 0x85717b08
 **/
@@ -500,14 +505,16 @@ hyp_smc_set_ctx_sp (
   )
 {
   if (cpu_id >= HYP_MAX_CPUS) {
-    hyp_log (HYP_LOG_ERROR, "Parameter cpu_id out of boundary.");
+    HYP_LOGN (HYP_LOG_FATAL, "Parameter cpu_id out of boundary.");
   }
 
   g_hyp_tzCommData.percore_stg[cpu_id].ctx_p       = ctx_p;
   g_hyp_tzCommData.percore_stg[cpu_id].sp_percore  = sp_percore;
   g_hyp_tzCommData.percore_stg[cpu_id].int_handler = int_handler;
 
+ #if !QHYP_SDM855
   hyp_smc_set_el1_spinfo (cpu_id, sp_percore);
+ #endif
 }
 
 /**
@@ -569,7 +576,7 @@ hyp_tzComm_wrapper (
   uint64     hyp_session_id;
 
   if (tracker == NULL) {
-    hyp_log (HYP_LOG_ERROR, "Bad input arg: msg tracker cannot be NULL\n");
+    HYP_LOGN (HYP_LOG_FATAL, "Bad input arg: msg tracker cannot be NULL\n");
   }
 
   lock_flag = hyp_isLockSyscall (smc_id);
@@ -611,7 +618,7 @@ hyp_tzComm_wrapper (
 
       session_ind = g_hyp_tzCommData.cur_int_session_ind;
       if (session_ind != 0) {
-        hyp_log (HYP_LOG_ERROR, "Interrupt session exceeds maximum support.\n");
+        HYP_LOGN (HYP_LOG_FATAL, "Interrupt session exceeds maximum support.\n");
       }
 
       *global_param_resume_data = (el2_reg_t)hyp_msg_tracker_get_interrupted_context ();
@@ -700,6 +707,7 @@ hyp_make_smc (
   param_type &= ~HYP_SMC_PARAM_RSP;
 
   va_start (list_ptr, smc_type);
+
   for (i = 0; i < num_args; i++) {
     if ((num_args == 4) || (i < 3)) {
       param[i] = va_arg (list_ptr, uint64);
@@ -723,7 +731,7 @@ hyp_make_smc (
 
   tracker = hyp_msg_tracker_get_from_current_cpu_context ((hyp_msg_id_t)id);
   if (tracker == NULL) {
-    hyp_log (HYP_LOG_ERROR, "Can't create hyp originated msg tracker.\n");
+    HYP_LOGN (HYP_LOG_FATAL, "Can't create hyp originated msg tracker.\n");
   }
 
   if (avmid != HYP_SMC_DEFAULT_AVMID) {

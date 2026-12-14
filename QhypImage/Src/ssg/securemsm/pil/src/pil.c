@@ -5,6 +5,8 @@
   firmware image into hypervisor memory, locates the hash segment and checks
   the memory area the image is loaded to.
 
+  The #if QHYP_SDM855 parts follow the SM8150 hyp.elf (TZ.XF.5.2-577283) instead.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -13,31 +15,31 @@
 //
 // PIL error codes (stock values).
 //
-#define PIL_ERR_SOURCE_RANGE      0x300001
-#define PIL_ERR_GET_EHDR          0x300002
-#define PIL_ERR_GET_PHDRS         0x300003
-#define PIL_ERR_NO_MEMORY         0x300004
-#define PIL_ERR_IMAGE_TOO_BIG     0x300005
-#define PIL_ERR_BAD_MEM_AREA      0x300006
-#define PIL_ERR_IMAGE_OUT_OF_AREA 0x300007
-#define PIL_ERR_ELF_NS            0x30000A
-#define PIL_ERR_ELF_S             0x30000B
-#define PIL_ERR_ELF_MISMATCH      0x30000C
-#define PIL_ERR_NO_HASH_SEGMENT   0x30000D
-#define PIL_ERR_GET_HASH_SEGMENT  0x30000E
-#define PIL_ERR_ELF_NO_MEMORY     0x30005B
+#define PIL_ERR_SOURCE_RANGE       0x300001
+#define PIL_ERR_GET_EHDR           0x300002
+#define PIL_ERR_GET_PHDRS          0x300003
+#define PIL_ERR_NO_MEMORY          0x300004
+#define PIL_ERR_IMAGE_TOO_BIG      0x300005
+#define PIL_ERR_BAD_MEM_AREA       0x300006
+#define PIL_ERR_IMAGE_OUT_OF_AREA  0x300007
+#define PIL_ERR_ELF_NS             0x30000A
+#define PIL_ERR_ELF_S              0x30000B
+#define PIL_ERR_ELF_MISMATCH       0x30000C
+#define PIL_ERR_NO_HASH_SEGMENT    0x30000D
+#define PIL_ERR_GET_HASH_SEGMENT   0x30000E
+#define PIL_ERR_ELF_NO_MEMORY      0x30005B
 
-#define PIL_LOG_ERR(err)  hyp_log (3u, "%s [%lx]\n", __func__, (err))
+#define PIL_LOG_ERR(err)  HYP_LOGN (HYP_LOG_ERROR, "%s [%lx]\n", __func__, (err))
 
 //
 // Qualcomm program header flags: bit 20 marks a non-loadable segment,
 // bits [26:24] the segment type (2 = hash) and bits [23:21] the access type
 // (3 and 4 are not loaded).
 //
-#define MI_PBT_NOT_LOADED(f)       (((f) & 0x100000) != 0)
-#define MI_PBT_SEGMENT_TYPE(f)     ((f) & 0x7000000)
-#define MI_PBT_HASH_SEGMENT        0x2000000
-#define MI_PBT_ACCESS_TYPE(f)      (((f) >> 21) & 7)
+#define MI_PBT_NOT_LOADED(f)    (((f) & 0x100000) != 0)
+#define MI_PBT_SEGMENT_TYPE(f)  ((f) & 0x7000000)
+#define MI_PBT_HASH_SEGMENT  0x2000000
+#define MI_PBT_ACCESS_TYPE(f)  (((f) >> 21) & 7)
 
 //
 // The PIL subsystem id whose image has no entry point inside its segments.
@@ -151,12 +153,14 @@ PILSource_ctor (
   ret                    = 0;
   me->elfSource.getData  = PILSource_getData;
   me->elfSource.freeData = PILSource_freeData;
+
   return ret;
 }
 
 /**
-  ElfSource getData for a PILSource: return a pointer into the copy. Only
-  pointer overflow is checked, as in stock.
+  ElfSource getData for a PILSource: return a pointer into the copy. The
+  range must not overflow and must end within the copy. SDM855 only checks
+  for overflow.
 
   Original: 0x85724008
 **/
@@ -178,9 +182,16 @@ PILSource_getData (
     uintptr_t  offset_addr;
 
     base = (uintptr_t)me->ptr;
+ #if QHYP_SDM855
     if ((size > ~offset) || (offset + size > ~base)) {
+ #else
+    if (  (size > ~offset) || (offset + size > ~base)
+       || (base + offset + size > base + me->size))
+    {
+ #endif
       ret = PIL_ERR_SOURCE_RANGE;
       PIL_LOG_ERR (ret);
+
       return ret;
     }
 
@@ -270,9 +281,11 @@ PIL_getImageRange (
       ElfSegment  seg;
 
       ElfFile_getSegmentInfo (ef, i, &seg);
+
       if (pil_is_valid_segment (&seg)) {
         seg_start = seg.paddr;
         seg_end   = seg.paddr + seg.memsz;
+
         if (seg_start < low_addr) {
           low_addr = seg_start;
         }
@@ -314,6 +327,7 @@ PIL_dtor (
   PILSource_dtor (&me->state_vars.es);
   pil_env_state_vars_dtor (&me->state_vars.env_state);
   secure_memset (&me->state_vars, 0, sizeof (me->state_vars));
+
   return 0;
 }
 
@@ -388,6 +402,7 @@ PIL_parseMetadata (
     }
 
     PIL_LOG_ERR (PIL_ERR_ELF_NS);
+
     return PIL_ERR_ELF_NS;
   }
 
@@ -407,6 +422,7 @@ PIL_parseMetadata (
     }
 
     PIL_LOG_ERR (PIL_ERR_ELF_S);
+
     return PIL_ERR_ELF_S;
   }
 
@@ -416,6 +432,7 @@ PIL_parseMetadata (
   }
 
   phNum = ElfFile_getSegmentCount (elfFileS);
+
   if (!find_hash_segment (elfFileS, &hash_seg)) {
     PIL_LOG_ERR (PIL_ERR_NO_HASH_SEGMENT);
     return PIL_ERR_NO_HASH_SEGMENT;
@@ -457,6 +474,7 @@ PIL_validateMemoryRange (
 
   ret = PIL_ERR_IMAGE_TOO_BIG;
   PIL_getImageRange (me, &fw_start, &fw_end);
+
   if (fw_end - fw_start > end - start) {
     PIL_LOG_ERR (ret);
     return ret;
@@ -468,6 +486,7 @@ PIL_validateMemoryRange (
   }
 
   ef = &me->state_vars.ef;
+
   if (me->cfg.sw_id == PIL_SW_ID_NO_ENTRY_CHECK) {
     if (fw_end - fw_start > ~start) {
       PIL_LOG_ERR (PIL_ERR_IMAGE_OUT_OF_AREA);
@@ -526,6 +545,7 @@ pil_init (
   err = PILSubsys_init ();
   if (err) {
     PIL_LOG_ERR (err);
+
     while (1) {
     }
   }

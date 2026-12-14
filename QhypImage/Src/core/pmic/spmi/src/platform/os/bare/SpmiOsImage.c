@@ -1,6 +1,9 @@
 /** @file
   QHYP port of core/pmic/spmi/src/platform/os/bare/SpmiOsImage.c (SC8180X hyp.elf, TZ.XF.5.7).
 
+  SPMI OS layer for the hypervisor: waits, time ticks, allocation, error
+  handling and clock state queries, on bare metal.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -10,7 +13,11 @@
 // Code
 //
 
-// Original: 0x85731024
+/**
+  Return the SPMI bus description set up by the platform configuration.
+
+  Original: 0x85731024
+**/
 Spmi_Result
 SpmiOs_Init (
   SpmiInfo  **ppSpmiInfo
@@ -27,7 +34,11 @@ SpmiOs_Init (
   return ret;
 }
 
-// Original: 0x85731048
+/**
+  Transaction errors are not retried in this environment.
+
+  Original: 0x85731048
+**/
 boolean
 SpmiOs_HandleTransactionError (
   SpmiDevInfo  *pDev,
@@ -38,7 +49,7 @@ SpmiOs_HandleTransactionError (
   uint8        tries
   )
 {
-  return 0;
+  return FALSE;
 }
 
 /**
@@ -54,7 +65,11 @@ SpmiOs_Wait (
   busywait (us);
 }
 
-// Original: 0x85731054
+/**
+  No heap in this environment.
+
+  Original: 0x85731054
+**/
 Spmi_Result
 SpmiOs_Malloc (
   uint32  size,
@@ -64,7 +79,11 @@ SpmiOs_Malloc (
   return SPMI_FAILURE_FUNCTIONALITY_NOT_SUPPORTED;
 }
 
-// Original: 0x8573105c
+/**
+  No heap in this environment.
+
+  Original: 0x8573105c
+**/
 Spmi_Result
 SpmiOs_Free (
   void  *buf
@@ -73,7 +92,11 @@ SpmiOs_Free (
   return SPMI_FAILURE_FUNCTIONALITY_NOT_SUPPORTED;
 }
 
-// Original: 0x85731064
+/**
+  Interrupts are not used in this environment.
+
+  Original: 0x85731064
+**/
 Spmi_Result
 SpmiOs_RegisterISR (
   SpmiDevInfo    *pDev,
@@ -83,7 +106,11 @@ SpmiOs_RegisterISR (
   return SPMI_FAILURE_FUNCTIONALITY_NOT_SUPPORTED;
 }
 
-// Original: 0x8573106c
+/**
+  No time base in this environment.
+
+  Original: 0x8573106c
+**/
 uint64
 SpmiOs_GetTimeTick (
   void
@@ -92,7 +119,11 @@ SpmiOs_GetTimeTick (
   return 0;
 }
 
-// Original: 0x85731074
+/**
+  Clock state queries are not supported in this environment.
+
+  Original: 0x85731074
+**/
 SpmiOs_ClkStatus
 SpmiOs_GetSerialClkState (
   SpmiDevInfo  *pDev
@@ -101,7 +132,11 @@ SpmiOs_GetSerialClkState (
   return SPMI_CLK_STATUS_NOT_SUPPORTED;
 }
 
-// Original: 0x8573107c
+/**
+  Clock state queries are not supported in this environment.
+
+  Original: 0x8573107c
+**/
 SpmiOs_ClkStatus
 SpmiOs_GetAhbClkState (
   SpmiDevInfo  *pDev
@@ -110,11 +145,15 @@ SpmiOs_GetAhbClkState (
   return SPMI_CLK_STATUS_NOT_SUPPORTED;
 }
 
-// Original: 0x85731084
+/**
+  The status-read workaround is not needed on this target.
+
+  Original: 0x85731084
+**/
 boolean
 SpmiOs_UseStatusReadWA (
   void
   )
 {
-  return 0;
+  return FALSE;
 }

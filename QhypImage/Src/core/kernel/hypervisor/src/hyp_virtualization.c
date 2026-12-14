@@ -1,10 +1,22 @@
 /** @file
   QHYP port of core/kernel/hypervisor/src/hyp_virtualization.c (SC8180X hyp.elf, TZ.XF.5.7).
 
+  Register virtualization dispatch: maps a trapped lower-EL data abort address
+  to the matching virtualized device and calls its handler.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Qhyp/QhypInternal.h>
+
+//
+// Local definitions
+//
+#define HYP_VIRT_MAX_REG          0x1Fu  // x0-x30 and xzr
+#define HYP_VIRT_ACCESS_SIZE_32   2u     // ESR_EL2.ISS.SAS
+#define HYP_VIRT_ACCESS_SIZE_64   3u
+#define HYP_VIRT_ERR_NOT_VIRT     1u
+#define HYP_VIRT_ERR_INVALID_ACC  16u
 
 //
 // Data
@@ -24,7 +36,13 @@ uint32  (*pVirtualizationReadHandlerTable[2])(
 // Code
 //
 
-// Original: 0x85718750
+/**
+  Find the virtualized device a trapped register access targets.
+
+  @return 0 for an SMMU, 1 for the DCC, 2 if the address is not virtualized.
+
+  Original: 0x85718750
+**/
 uint32
 hyp_parseaddr_get_virtidx (
   uint64  ipa_addr
@@ -43,11 +61,20 @@ hyp_parseaddr_get_virtidx (
     return 1;
   }
 
-  hyp_log (3u, "HYP Virt: Illegal virtualization request for reg addr=0x%08x", ret);
+  HYP_LOGN (HYP_LOG_ERROR, "HYP Virt: Illegal virtualization request for reg addr=0x%08x", ret);
+
   return 2;
 }
 
-// Original: 0x857187e8
+/**
+  Emulate a trapped MMIO access to a virtualized device (SMMU or DCC) by
+  calling its read or write handler with the register rt of reg_array.
+
+  @return 0 on success, 1 for an address that is not virtualized, 16 for an
+          invalid register or access size, or the handler's error.
+
+  Original: 0x857187e8
+**/
 uint32
 hyp_virtualization (
   uint64   *reg_array,
@@ -61,22 +88,23 @@ hyp_virtualization (
   uint32  access_size;
   uint32  virtidx;
 
-  if (rt > 0x1F) {
-    return 16;
+  if (rt > HYP_VIRT_MAX_REG) {
+    return HYP_VIRT_ERR_INVALID_ACC;
   }
 
   reg = &reg_array[rt];
-  if (size_of_access == 2) {
-    access_size = 4;
-  } else if (size_of_access == 3) {
-    access_size = 8;
+
+  if (size_of_access == HYP_VIRT_ACCESS_SIZE_32) {
+    access_size = sizeof (uint32);
+  } else if (size_of_access == HYP_VIRT_ACCESS_SIZE_64) {
+    access_size = sizeof (uint64);
   } else {
-    return 16;
+    return HYP_VIRT_ERR_INVALID_ACC;
   }
 
   virtidx = hyp_parseaddr_get_virtidx (ipa_addr);
   if (virtidx > 1) {
-    return 1;
+    return HYP_VIRT_ERR_NOT_VIRT;
   }
 
   if (rw) {

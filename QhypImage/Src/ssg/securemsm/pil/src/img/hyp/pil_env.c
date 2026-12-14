@@ -1,6 +1,9 @@
 /** @file
   QHYP port of ssg/securemsm/pil/src/img/hyp/pil_env.c (SC8180X hyp.elf, TZ.XF.5.7).
 
+  PIL environment for the hypervisor: image authentication hooks and state
+  cleanup.
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
@@ -22,7 +25,11 @@ pil_env_state_vars_dtor (
 {
 }
 
-// Original: 0x8572513c
+/**
+  Image authentication is done by TZ, so it always succeeds here.
+
+  Original: 0x8572513c
+**/
 int
 PIL_authImage (
   _PIL        *subsys,
@@ -34,7 +41,11 @@ PIL_authImage (
   return 0;
 }
 
-// Original: 0x85725144
+/**
+  Segment hashes are verified by TZ, so this always succeeds here.
+
+  Original: 0x85725144
+**/
 int
 PIL_verifySegments (
   _PIL  *me
