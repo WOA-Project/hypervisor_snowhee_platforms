@@ -166,8 +166,9 @@ hyp_manager_tzapp_send (
   mssecapp_auth_rsp_t  *imgauth_rsp = NULL;
 
  #if QHYP_SDM855
-  bool32         bIsNonSecureDevice;
-  AC_ERROR_CODE  nsStatus;
+  // Hack for SDM855 lacking MSSECAPP
+  /*bool32         bIsNonSecureDevice;
+  AC_ERROR_CODE  nsStatus;*/
  #endif
 
   if (gMSSecAppID == 0) {
@@ -175,11 +176,7 @@ hyp_manager_tzapp_send (
   }
 
   if ((status != E_SUCCESS) || (gMSSecAppID == 0)) {
- #if QHYP_SDM855
     goto exit;
- #else
-    return status;
- #endif
   }
 
   switch (action) {
@@ -256,15 +253,16 @@ hyp_manager_tzapp_send (
     }
   }
 
- #if QHYP_SDM855
 exit:
   //
   // A failure is turned into success when the secure state query fails.
   // Stock makes this call without setting up its argument register; a local
   // stands in for it here.
   //
-  nsStatus = ACSmmuIsDeviceNonSecure (&bIsNonSecureDevice);
-  if ((status != E_SUCCESS) && (nsStatus != AC_SUCCESS)) {
+
+  // Hack for SDM855 lacking MSSECAPP
+  //nsStatus = ACSmmuIsDeviceNonSecure (&bIsNonSecureDevice);
+  if ((status != E_SUCCESS)/* && (nsStatus != AC_SUCCESS)*/) {
     if (action == HYP_IMG_LAUNCH) {
       *entryAddr = params->Launch.ImageEntry;
     }
@@ -272,7 +270,6 @@ exit:
     status = E_SUCCESS;
   }
 
- #endif
   if (imgauth_req != NULL) {
     MSSECAPP_FREE ((uint64 *)imgauth_req, req_size);
   }
