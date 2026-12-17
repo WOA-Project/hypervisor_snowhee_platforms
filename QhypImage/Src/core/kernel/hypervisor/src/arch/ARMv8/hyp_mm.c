@@ -1935,42 +1935,54 @@ hyp_devcfg_init (
     return;
   }
 
-  if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_secure_mor_enabled", 0, &PropVar) != DAL_SUCCESS) {
+  /*if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_secure_mor_enabled", 0, &PropVar) != DAL_SUCCESS) {
     HYP_LOGN (HYP_LOG_ERROR, "hyp_devcfg_init: Could not find hyp_secure_mor_enabled property");
   } else {
     hyp_secure_mor_enabled = PropVar.Val.dwVal;
-  }
+  }*/
 
-  if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_secure_launch_enabled", 0, &PropVar) != DAL_SUCCESS) {
+  hyp_secure_mor_enabled = 1;
+
+  /*if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_secure_launch_enabled", 0, &PropVar) != DAL_SUCCESS) {
     HYP_LOGN (HYP_LOG_ERROR, "hyp_devcfg_init: Could not find oem property");
   } else {
     hyp_secure_launch_enabled = PropVar.Val.dwVal;
-  }
+  }*/
 
-  if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mdp_db_start", 0, &PropVar) != DAL_SUCCESS) {
+  hyp_secure_launch_enabled = 1;
+
+  /*if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mdp_db_start", 0, &PropVar) != DAL_SUCCESS) {
     HYP_LOGN (HYP_LOG_ERROR, "hyp_devcfg_init: Could not find property");
   } else {
     hyp_mdp_db_start = PropVar.Val.dwVal;
-  }
+  }*/
 
-  if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mdp_db_len", 0, &PropVar) != DAL_SUCCESS) {
+  hyp_mdp_db_start = 0x80600000;
+
+  /*if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mdp_db_len", 0, &PropVar) != DAL_SUCCESS) {
     HYP_LOGN (HYP_LOG_ERROR, "hyp_devcfg_init: Could not find property");
   } else {
     hyp_mdp_db_len = PropVar.Val.dwVal;
-  }
+  }*/
+
+  hyp_mdp_db_len = 0x02400000;
 
  #if QHYP_SDM855
-  if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mpss_efs_start", 0, &PropVar) != DAL_SUCCESS) {
+  /*if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mpss_efs_start", 0, &PropVar) != DAL_SUCCESS) {
     HYP_LOGN (HYP_LOG_ERROR, "hyp_devcfg_init: Could not find property");
   } else {
     hyp_mpss_efs_start = PropVar.Val.dwVal;
-  }
+  }*/
 
-  if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mpss_efs_len", 0, &PropVar) != DAL_SUCCESS) {
+  hyp_mpss_efs_start = 0x85D00000;
+
+  /*if (DALSYS_GetPropertyValue ((DALSYSPropertyHandle)hProps_oem, "hyp_mpss_efs_len", 0, &PropVar) != DAL_SUCCESS) {
     HYP_LOGN (HYP_LOG_ERROR, "hyp_devcfg_init: Could not find property");
   } else {
     hyp_mpss_efs_len = PropVar.Val.dwVal;
-  }
+  }*/
+
+  hyp_mpss_efs_len = 0x00200000;
 
  #endif
 
